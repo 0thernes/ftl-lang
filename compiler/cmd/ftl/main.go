@@ -1,0 +1,177 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+
+	"github.com/0thernes/ftl/internal/compile"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	switch os.Args[1] {
+	case "build", "run":
+		if err := build(os.Args[1], os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "ftl: %s\n", err)
+			os.Exit(1)
+		}
+	case "version", "-v", "--version":
+		fmt.Println("ftl v0")
+	case "help", "-h", "--help":
+		usage()
+	default:
+		usage()
+		os.Exit(2)
+	}
+}
+
+func usage() {
+	fmt.Fprintf(os.Stderr, "FTL compiler v0\n\n")
+	fmt.Fprintf(os.Stderr, "  ftl build [-o binary] [--emit-c] file.ftl\n")
+	fmt.Fprintf(os.Stderr, "  ftl run file.ftl [-- args...]\n")
+	fmt.Fprintf(os.Stderr, "\nCompiles an FTL program to a native binary via C (gcc -O3 -march=native).\n")
+}
+
+func build(cmd string, args []string) error {
+	out := ""
+	emitC := false
+	var src string
+	var runArgs []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			runArgs = args[i+1:]
+			i = len(args)
+		case a == "--emit-c":
+			emitC = true
+		case a == "-o":
+			if i+1 >= len(args) {
+				return fmt.Errorf("-o needs a path")
+			}
+			i++
+			out = args[i]
+		case stringsHasPrefix(a, "-"):
+			return fmt.Errorf("unknown flag %s", a)
+		default:
+			if src != "" {
+				return fmt.Errorf("unexpected argument %s", a)
+			}
+			src = a
+		}
+	}
+	if src == "" {
+		return fmt.Errorf("missing .ftl file")
+	}
+	text, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	c, err := compile.Compile(string(text))
+	if err != nil {
+		return fmt.Errorf("%s: %w", src, err)
+	}
+	if emitC && cmd == "build" && out == "" {
+		fmt.Print(c)
+		return nil
+	}
+	dir, err := os.MkdirTemp("", "ftl-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	cpath := filepath.Join(dir, "prog.c")
+	if err := os.WriteFile(cpath, []byte(c), 0o644); err != nil {
+		return err
+	}
+	if out == "" {
+		base := filepath.Base(src)
+		base = stringsTrimSuffix(base, ".ftl")
+		out = base
+		if cmd == "run" {
+			out = filepath.Join(dir, "prog")
+		}
+	}
+	if !filepath.IsAbs(out) && cmd == "build" {
+		abs, err := filepath.Abs(out)
+		if err != nil {
+			return err
+		}
+		out = abs
+	}
+	cc := os.Getenv("FTL_CC")
+	if cc == "" {
+		cc = "gcc"
+	}
+	cflags := []string{
+		"-O3", "-march=native", "-std=gnu11", "-fno-plt",
+		"-Wno-unused-function", "-Wno-unused-variable",
+		"-o", out, cpath, "-lm",
+	}
+	if extra := os.Getenv("FTL_CFLAGS"); extra != "" {
+		cflags = append([]string{}, splitFields(extra)...)
+		cflags = append(cflags, "-o", out, cpath, "-lm")
+	}
+	g := exec.Command(cc, cflags...)
+	g.Stdout = os.Stdout
+	g.Stderr = os.Stderr
+	if err := g.Run(); err != nil {
+		if os.Getenv("FTL_KEEP_C") == "1" {
+			fmt.Fprintf(os.Stderr, "generated C kept at %s\n", cpath)
+			os.RemoveAll(dir) // still removed by defer; print path before
+		}
+		return fmt.Errorf("%s failed: %w", cc, err)
+	}
+	if emitC {
+		side := out + ".c"
+		if err := os.WriteFile(side, []byte(c), 0o644); err != nil {
+			return err
+		}
+	}
+	if cmd == "run" {
+		r := exec.Command(out, runArgs...)
+		r.Stdout = os.Stdout
+		r.Stderr = os.Stderr
+		r.Stdin = os.Stdin
+		if err := r.Run(); err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				os.Exit(ee.ExitCode())
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func stringsHasPrefix(s, pfx string) bool { return len(s) >= len(pfx) && s[:len(pfx)] == pfx }
+
+func stringsTrimSuffix(s, sfx string) string {
+	if len(s) >= len(sfx) && s[len(s)-len(sfx):] == sfx {
+		return s[:len(s)-len(sfx)]
+	}
+	return s
+}
+
+func splitFields(s string) []string {
+	var out []string
+	cur := ""
+	for _, r := range s {
+		if r == ' ' || r == '\t' {
+			if cur != "" {
+				out = append(out, cur)
+				cur = ""
+			}
+			continue
+		}
+		cur += string(r)
+	}
+	if cur != "" {
+		out = append(out, cur)
+	}
+	return out
+}
