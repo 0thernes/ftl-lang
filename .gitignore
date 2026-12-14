@@ -1,0 +1,5 @@
+bin/
+bench/out/
+*.o
+*.exe
+.zig-cache/

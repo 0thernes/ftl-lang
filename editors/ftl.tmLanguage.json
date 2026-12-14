@@ -1,0 +1,27 @@
+{
+  "name": "FTL",
+  "scopeName": "source.ftl",
+  "fileTypes": ["ftl"],
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#string" },
+    { "include": "#char" },
+    { "include": "#keyword" },
+    { "include": "#number" }
+  ],
+  "repository": {
+    "comment": {
+      "patterns": [
+        { "name": "comment.line.double-slash.ftl", "match": "//.*$" },
+        { "name": "comment.block.ftl", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "string": { "name": "string.quoted.double.ftl", "begin": "\"", "end": "\"", "patterns": [{ "name": "constant.character.escape.ftl", "match": "\\\\." }] },
+    "char": { "name": "string.quoted.single.ftl", "match": "'([^'\\\\]|\\\\.)'" },
+    "keyword": {
+      "match": "\\b(fn|let|var|if|else|while|for|in|return|struct|enum|match|const|defer|import|extern|packed|align|as|true|false|make)\\b",
+      "name": "keyword.control.ftl"
+    },
+    "number": { "name": "constant.numeric.ftl", "match": "\\b\\d+(\\.\\d+)?\\b" }
+  }
+}

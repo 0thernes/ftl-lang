@@ -1,0 +1,13 @@
+{
+  "name": "ftl",
+  "displayName": "FTL",
+  "description": "Syntax highlighting for FTL",
+  "version": "0.1.0",
+  "publisher": "0thernes",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [{ "id": "ftl", "aliases": ["FTL"], "extensions": [".ftl"] }],
+    "grammars": [{ "language": "ftl", "scopeName": "source.ftl", "path": "../ftl.tmLanguage.json" }]
+  }
+}

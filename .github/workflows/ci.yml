@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: C compiler on Windows
+        if: runner.os == 'Windows'
+        uses: egor-tensin/setup-mingw@v2
+        with:
+          platform: x64
+          static: false
+      - name: Unit and example tests
+        shell: bash
+        run: |
+          cd compiler
+          go test ./...
+          go run ./cmd/ftl run ../examples/hello.ftl
+          go run ./cmd/ftl run ../examples/fibonacci.ftl -- 10
