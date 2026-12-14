@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/0thernes/ftl/internal/compile"
@@ -45,6 +46,9 @@ func TestInterpFib(t *testing.T) {
 }
 
 func TestELFFib(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the uop image is a Linux ELF")
+	}
 	img, err := Assemble(prog(t, fib))
 	if err != nil {
 		t.Fatal(err)
