@@ -99,3 +99,13 @@ docs/DESIGN.md     language design
 ```
 
 `make bench` repeats the measurement. `RUN_MS` and `WARMUP_MS` override the window.
+
+## License
+
+Source code is under the [PolyForm Noncommercial License 1.0.0](LICENSE). Noncommercial use only.
+
+Required Notice: Copyright 2026 Alex Donahue (0thernes)
+
+Documentation, including `docs/` and this README, is under [CC BY-NC 4.0](LICENSE-DOCS).
+
+Third-party MIT notices stay in [THIRD_PARTY.md](THIRD_PARTY.md). Those notices are not a license to use FTL's own code under MIT.
