@@ -199,12 +199,12 @@ func (g *gen) emitFunc(fn *ast.FuncDecl) {
 func (g *gen) emitMain() {
 	main := g.info.Main
 	g.b.WriteString("int main(int argc, char **argv) {\n")
-	g.b.WriteString("    FtlStr *__argv = (FtlStr *)ftl_alloc(argc, sizeof(FtlStr));\n")
-	g.b.WriteString("    for (int __i = 0; __i < argc; __i++) {\n")
-	g.b.WriteString("        __argv[__i].ptr = argv[__i];\n")
-	g.b.WriteString("        __argv[__i].len = (int64_t)strlen(argv[__i]);\n")
+	g.b.WriteString("    FtlStr *ftl_argv_buf = (FtlStr *)ftl_alloc(argc, sizeof(FtlStr));\n")
+	g.b.WriteString("    for (int ftl_i = 0; ftl_i < argc; ftl_i++) {\n")
+	g.b.WriteString("        ftl_argv_buf[ftl_i].ptr = argv[ftl_i];\n")
+	g.b.WriteString("        ftl_argv_buf[ftl_i].len = (int64_t)strlen(argv[ftl_i]);\n")
 	g.b.WriteString("    }\n")
-	g.b.WriteString("    ftl_argv_slice.ptr = __argv;\n")
+	g.b.WriteString("    ftl_argv_slice.ptr = ftl_argv_buf;\n")
 	g.b.WriteString("    ftl_argv_slice.len = argc;\n")
 	if g.info.Results[main].String() != "void" {
 		g.b.WriteString("    return (int)ftlu_main();\n")
