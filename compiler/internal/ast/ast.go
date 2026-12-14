@@ -9,12 +9,29 @@ type Pos struct {
 
 // File is one compilation unit.
 type File struct {
+	Imports []*ImportDecl
+	Consts  []*ConstDecl
 	Structs []*StructDecl
+	Enums   []*EnumDecl
 	Funcs   []*FuncDecl
+}
+
+type ImportDecl struct {
+	P    Pos
+	Path string
+}
+
+type ConstDecl struct {
+	P     Pos
+	Name  string
+	Type  TypeExpr
+	Value Expr
 }
 
 type StructDecl struct {
 	P      Pos
+	Packed bool
+	Align  int
 	Name   string
 	Fields []Field
 }
@@ -23,14 +40,30 @@ type Field struct {
 	P    Pos
 	Name string
 	Type TypeExpr
+	Bits int // 0 means not a bitfield
+}
+
+type EnumDecl struct {
+	P        Pos
+	Name     string
+	Variants []Variant
+}
+
+type Variant struct {
+	P    Pos
+	Name string
+	Type TypeExpr // nil if the variant carries no payload
 }
 
 type FuncDecl struct {
-	P      Pos
-	Name   string
-	Params []Param
-	Result TypeExpr // nil means void
-	Body   *Block
+	P          Pos
+	Name       string
+	TypeParams []string
+	Receiver   *Param // method receiver; nil for free functions
+	Params     []Param
+	Result     TypeExpr // nil means void
+	Body       *Block   // nil for extern
+	Extern     bool
 }
 
 type Param struct {
@@ -60,6 +93,16 @@ type SliceType struct {
 
 func (t *SliceType) typ()    {}
 func (t *SliceType) At() Pos { return t.P }
+
+// FuncTypeExpr is `fn(int) -> int`.
+type FuncTypeExpr struct {
+	P      Pos
+	Params []TypeExpr
+	Result TypeExpr
+}
+
+func (t *FuncTypeExpr) typ()    {}
+func (t *FuncTypeExpr) At() Pos { return t.P }
 
 // Stmt is an executable statement.
 type Stmt interface {
@@ -141,6 +184,29 @@ type ExprStmt struct {
 func (s *ExprStmt) stmt()   {}
 func (s *ExprStmt) At() Pos { return s.P }
 
+type DeferStmt struct {
+	P    Pos
+	Body Stmt
+}
+
+func (s *DeferStmt) stmt()   {}
+func (s *DeferStmt) At() Pos { return s.P }
+
+type MatchStmt struct {
+	P     Pos
+	Scrut Expr
+	Arms  []MatchArm
+}
+
+func (s *MatchStmt) stmt()   {}
+func (s *MatchStmt) At() Pos { return s.P }
+
+type MatchArm struct {
+	Variant string // "_" is the wildcard
+	Bind    string
+	Body    *Block
+}
+
 // Expr is a value expression.
 type Expr interface {
 	expr()
@@ -198,9 +264,11 @@ func (e *Binary) expr()   {}
 func (e *Binary) At() Pos { return e.P }
 
 type Call struct {
-	P    Pos
-	Func string
-	Args []Expr
+	P        Pos
+	Func     string
+	TypeArgs []TypeExpr
+	Args     []Expr
+	Callee   Expr // set when calling a function value rather than a name
 }
 
 func (e *Call) expr()   {}
@@ -254,3 +322,57 @@ type FieldInit struct {
 	Name  string
 	Value Expr
 }
+
+type FloatLit struct {
+	P   Pos
+	Val float64
+}
+
+func (e *FloatLit) expr()   {}
+func (e *FloatLit) At() Pos { return e.P }
+
+type CharLit struct {
+	P   Pos
+	Val byte
+}
+
+func (e *CharLit) expr()   {}
+func (e *CharLit) At() Pos { return e.P }
+
+// BitSlice is x[hi..lo] on an integer.
+type BitSlice struct {
+	P      Pos
+	X      Expr
+	Hi, Lo Expr
+}
+
+func (e *BitSlice) expr()   {}
+func (e *BitSlice) At() Pos { return e.P }
+
+type TupleLit struct {
+	P     Pos
+	Elems []Expr
+}
+
+func (e *TupleLit) expr()   {}
+func (e *TupleLit) At() Pos { return e.P }
+
+type Lambda struct {
+	P      Pos
+	Params []Param
+	Result TypeExpr
+	Body   *Block
+}
+
+func (e *Lambda) expr()   {}
+func (e *Lambda) At() Pos { return e.P }
+
+type MethodCall struct {
+	P    Pos
+	Recv Expr
+	Name string
+	Args []Expr
+}
+
+func (e *MethodCall) expr()   {}
+func (e *MethodCall) At() Pos { return e.P }

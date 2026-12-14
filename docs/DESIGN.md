@@ -1,10 +1,28 @@
-# FTL v0
+# FTL
+
+FTL is what bits and binary should have been.
+
+That sentence is the design north star, not a slogan about physics. Bits and binary already run the machine. What they do not give you is a notation where the widths, the layout, and the allocations are visible, and where the unsafe cases are the ones you wrote down. FTL's job is bare-metal control with safety and clarity by default: explicit bit widths, shifts, rotates, bit slices, packed structs, bitfields, alignment, and SIMD vectors, and no hidden heap. Checks stay in the binary until the compiler proves they cannot fire.
+
+A language cannot remove the memory wall or the von Neumann bottleneck. Moving a byte still costs whatever the cache and the bus cost, and the CPU still pulls instructions and data through the same pipe. FTL works with that instead of pretending otherwise: data-oriented layout (a struct whose fields are arrays is the struct-of-arrays pattern; `align(N)` and `packed` are how you ask for a line), integer kernels that stay in registers, and a measured scoreboard so a "fast" claim has a number next to it.
 
 FTL ("faster than light") is a small compiled language. v0 exists to make one claim precisely: a straightforward program, compiled ahead of time with ordinary optimizations, can match careful C on the [bddicken/languages](https://github.com/bddicken/languages) Levenshtein benchmark and beat the C, Zig, and Rust entries as they are written upstream.
 
 It does not beat the laws of physics. A compiled language cannot go faster than well-tuned native code that does the same work. FTL's compiler emits C and lets GCC do the instruction selection. When the FTL program expresses the same operations as a tight C program, the times match. The upstream C entry is not that tight, and that is the gap FTL closes.
 
-## What v0 is
+## Legacy mistakes FTL fixes
+
+- **No null.** Absence is an `enum` (`None` / `Some(T)`), not a pointer that might not point.
+- **No NUL-terminated strings.** `str` and every array carry a length. A C string is an explicit `cstr` copy.
+- **No undefined overflow in the default codegen.** `+`, `-`, and `*` on integers are emitted as unsigned wrap, which is defined. Debug builds (`ftl build --debug`) compile with `-ftrapv` and keep every bounds check. Saturating addition is `sat_add`. There is still one C leftover: signed division of the minimum value by `-1` is not rewritten.
+- **No implicit numeric conversions.** `i32` and `int` do not mix. `as` is the conversion.
+- **Layout is data you can see.** `struct packed`, `struct align(64)`, bitfields (`flag: u32: 3;`), and structs of arrays. Nothing inserts padding you cannot name.
+- **SIMD is a value.** `vec4i32(a, b, c, d)` and `lane`.
+- **Allocation is a call you wrote.** `make` is the allocation. Stack versus heap is a compiler choice only when the array does not escape; `free` is how a heap array is released. There is no garbage collector.
+
+## What v1 is
+
+The v0 pipeline is still the one that wins Levenshtein: parse, check, emit C, `gcc -O3`. On top of that the compiler accepts the widths, bit operations, enums, tuples, generics, methods, and function values in [docs/SPEC.md](SPEC.md). `ftl build --backend=native` writes a Linux x86-64 ELF for the integer subset (Fibonacci and the loops kernel). It is not the default.
 
 A single file in, a native binary out.
 

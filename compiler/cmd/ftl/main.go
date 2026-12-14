@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 
 	"github.com/0thernes/ftl/internal/compile"
+	"github.com/0thernes/ftl/internal/gen"
+	"github.com/0thernes/ftl/internal/native"
 )
 
 func main() {
@@ -40,6 +42,8 @@ func usage() {
 func build(cmd string, args []string) error {
 	out := ""
 	emitC := false
+	backend := "c"
+	debug := false
 	var src string
 	var runArgs []string
 	for i := 0; i < len(args); i++ {
@@ -50,6 +54,12 @@ func build(cmd string, args []string) error {
 			i = len(args)
 		case a == "--emit-c":
 			emitC = true
+		case a == "--debug":
+			debug = true
+		case a == "--release":
+			debug = false
+		case stringsHasPrefix(a, "--backend="):
+			backend = a[len("--backend="):]
 		case a == "-o":
 			if i+1 >= len(args) {
 				return fmt.Errorf("-o needs a path")
@@ -72,10 +82,35 @@ func build(cmd string, args []string) error {
 	if err != nil {
 		return err
 	}
-	c, err := compile.Compile(string(text))
+	file, info, err := compile.Front(string(text))
 	if err != nil {
 		return fmt.Errorf("%s: %w", src, err)
 	}
+	if backend == "native" {
+		img, err := native.Compile(file, info)
+		if err != nil {
+			return err
+		}
+		if out == "" {
+			out = stringsTrimSuffix(filepath.Base(src), ".ftl")
+		}
+		if err := os.WriteFile(out, img, 0o755); err != nil {
+			return err
+		}
+		if cmd == "run" {
+			r := exec.Command(out, runArgs...)
+			r.Stdout = os.Stdout
+			r.Stderr = os.Stderr
+			if err := r.Run(); err != nil {
+				if ee, ok := err.(*exec.ExitError); ok {
+					os.Exit(ee.ExitCode())
+				}
+				return err
+			}
+		}
+		return nil
+	}
+	c := gen.GenerateDebug(file, info, debug)
 	if emitC && cmd == "build" && out == "" {
 		fmt.Print(c)
 		return nil
@@ -106,16 +141,23 @@ func build(cmd string, args []string) error {
 	}
 	cc := os.Getenv("FTL_CC")
 	if cc == "" {
-		cc = "gcc"
+		if _, err := exec.LookPath("gcc"); err == nil {
+			cc = "gcc"
+		} else {
+			cc = "cc"
+		}
 	}
 	cflags := []string{
 		"-O3", "-march=native", "-std=gnu11", "-fno-plt",
 		"-Wno-unused-function", "-Wno-unused-variable",
-		"-o", out, cpath, "-lm",
 	}
+	if debug {
+		cflags = []string{"-O0", "-g", "-std=gnu11", "-ftrapv", "-Wno-unused-function", "-Wno-unused-variable"}
+	}
+	cflags = append(cflags, "-o", out, cpath, "-lm", "-lpthread")
 	if extra := os.Getenv("FTL_CFLAGS"); extra != "" {
 		cflags = append([]string{}, splitFields(extra)...)
-		cflags = append(cflags, "-o", out, cpath, "-lm")
+		cflags = append(cflags, "-o", out, cpath, "-lm", "-lpthread")
 	}
 	g := exec.Command(cc, cflags...)
 	g.Stdout = os.Stdout

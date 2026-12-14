@@ -11,7 +11,11 @@ import (
 
 // Generate returns a C translation unit for f.
 func Generate(f *ast.File, info *check.Info) string {
-	g := &gen{info: info, f: f}
+	return GenerateDebug(f, info, false)
+}
+
+func GenerateDebug(f *ast.File, info *check.Info, debug bool) string {
+	g := &gen{info: info, f: f, debug: debug}
 	g.emitPrelude()
 	g.emitStructs()
 	g.emitProtos()
@@ -35,6 +39,8 @@ type gen struct {
 	lens    map[string]sym
 	ranges  []loopRange
 	extras  map[string]string
+	defers  [][]ast.Stmt
+	debug   bool
 }
 
 type symKind int
@@ -64,10 +70,21 @@ func (g *gen) emitPrelude() {
 func (g *gen) emitStructs() {
 	g.extras = map[string]string{}
 	for _, s := range g.f.Structs {
-		fmt.Fprintf(&g.b, "typedef struct {\n")
+		attr := ""
+		if s.Packed {
+			attr += " __attribute__((packed))"
+		}
+		if s.Align > 0 {
+			attr += fmt.Sprintf(" __attribute__((aligned(%d)))", s.Align)
+		}
+		fmt.Fprintf(&g.b, "typedef struct%s {\n", attr)
 		st := g.info.Structs[s.Name]
-		for _, field := range st.Fields {
-			fmt.Fprintf(&g.b, "    %s %s;\n", g.ctype(field.Type), field.Name)
+		for i, field := range st.Fields {
+			bits := ""
+			if i < len(s.Fields) && s.Fields[i].Bits > 0 {
+				bits = fmt.Sprintf(" : %d", s.Fields[i].Bits)
+			}
+			fmt.Fprintf(&g.b, "    %s %s%s;\n", g.ctype(field.Type), field.Name, bits)
 		}
 		fmt.Fprintf(&g.b, "} FtlS_%s;\n\n", s.Name)
 	}
@@ -90,25 +107,78 @@ func (g *gen) flushExtras() {
 }
 
 func (g *gen) emitProtos() {
+	for _, cn := range g.f.Consts {
+		fmt.Fprintf(&g.b, "static const %s v_%s = %s;\n", g.ctype(g.typ(cn.Value)), cn.Name, g.expr(cn.Value))
+	}
+	if len(g.f.Consts) > 0 {
+		g.b.WriteByte('\n')
+	}
+	g.emitEnums()
 	for _, fn := range g.f.Funcs {
+		if len(fn.TypeParams) > 0 {
+			continue
+		}
 		fmt.Fprintf(&g.b, "%s;\n", g.signature(fn))
 	}
 	g.b.WriteByte('\n')
 }
 
+func (g *gen) emitEnums() {
+	for _, e := range g.f.Enums {
+		fmt.Fprintf(&g.b, "typedef struct {\n    int tag;\n    union {\n")
+		any := false
+		for _, v := range e.Variants {
+			pt, ok := g.info.EnumPayload[e.Name+"."+v.Name]
+			if !ok {
+				continue
+			}
+			any = true
+			fmt.Fprintf(&g.b, "        %s %s;\n", g.ctype(pt), v.Name)
+		}
+		if !any {
+			g.b.WriteString("        char _unused;\n")
+		}
+		fmt.Fprintf(&g.b, "    } u;\n} FtlE_%s;\n\n", e.Name)
+	}
+}
+
+func fname(fn *ast.FuncDecl) string {
+	if fn.Receiver != nil {
+		if nt, ok := fn.Receiver.Type.(*ast.NamedType); ok {
+			return nt.Name + "_" + fn.Name
+		}
+	}
+	return fn.Name
+}
+
 func (g *gen) signature(fn *ast.FuncDecl) string {
 	ret := g.ctype(g.info.Results[fn])
 	var params []string
-	for i, p := range fn.Params {
-		params = append(params, fmt.Sprintf("%s v_%s", g.ctype(g.info.Params[fn][i]), p.Name))
+	idx := 0
+	if fn.Receiver != nil {
+		params = append(params, g.paramDecl(g.info.Params[fn][0], "v_"+fn.Receiver.Name))
+		idx = 1
+	}
+	for _, p := range fn.Params {
+		params = append(params, g.paramDecl(g.info.Params[fn][idx], "v_"+p.Name))
+		idx++
 	}
 	if len(params) == 0 {
 		params = append(params, "void")
 	}
-	return fmt.Sprintf("static %s ftlu_%s(%s)", ret, fn.Name, strings.Join(params, ", "))
+	kw := "static"
+	name := "ftlu_" + fname(fn)
+	if fn.Extern {
+		kw = "extern"
+		name = fn.Name
+	}
+	return fmt.Sprintf("%s %s %s(%s)", kw, ret, name, strings.Join(params, ", "))
 }
 
 func (g *gen) emitFunc(fn *ast.FuncDecl) {
+	if len(fn.TypeParams) > 0 || fn.Extern || fn.Body == nil {
+		return
+	}
 	g.fn = fn
 	g.nonneg = map[string]bool{}
 	g.collLen = map[string]sym{}
@@ -119,8 +189,7 @@ func (g *gen) emitFunc(fn *ast.FuncDecl) {
 	g.ind = 1
 	g.block(fn.Body)
 	switch g.info.Results[fn].String() {
-	case "int", "i32", "bool":
-		// Reachable only when the programmer omitted a return.
+	case "int", "i32", "i8", "i16", "u8", "u16", "u32", "u64", "bool", "f32", "f64":
 		g.line("return 0;")
 	}
 	g.ind = 0
@@ -155,8 +224,34 @@ func (g *gen) line(format string, args ...any) {
 }
 
 func (g *gen) block(b *ast.Block) {
+	g.defers = append(g.defers, nil)
 	for _, s := range b.Stmts {
+		if d, ok := s.(*ast.DeferStmt); ok {
+			g.defers[len(g.defers)-1] = append(g.defers[len(g.defers)-1], d.Body)
+			continue
+		}
 		g.stmt(s)
+	}
+	g.flushDefers()
+}
+
+func (g *gen) flushDefers() {
+	if len(g.defers) == 0 {
+		return
+	}
+	top := g.defers[len(g.defers)-1]
+	g.defers = g.defers[:len(g.defers)-1]
+	for i := len(top) - 1; i >= 0; i-- {
+		g.stmt(top[i])
+	}
+}
+
+func (g *gen) runAllDefers() {
+	for i := len(g.defers) - 1; i >= 0; i-- {
+		ds := g.defers[i]
+		for j := len(ds) - 1; j >= 0; j-- {
+			g.stmt(ds[j])
+		}
 	}
 }
 
@@ -189,14 +284,66 @@ func (g *gen) stmt(s ast.Stmt) {
 		g.line("}")
 		g.ranges = g.ranges[:len(g.ranges)-1]
 	case *ast.ReturnStmt:
-		if s.Value == nil {
-			g.line("return;")
-		} else {
-			g.line("return %s;", g.expr(s.Value))
-		}
+		g.emitReturn(s.Value)
 	case *ast.ExprStmt:
 		g.line("%s;", g.expr(s.X))
+	case *ast.MatchStmt:
+		g.matchStmt(s)
+	case *ast.DeferStmt:
+		g.defers[len(g.defers)-1] = append(g.defers[len(g.defers)-1], s.Body)
 	}
+}
+
+func (g *gen) emitReturn(v ast.Expr) {
+	if v == nil {
+		g.runAllDefers()
+		g.line("return;")
+		return
+	}
+	tmp := g.fresh()
+	g.line("%s %s = %s;", g.ctype(g.typ(v)), tmp, g.expr(v))
+	g.runAllDefers()
+	g.line("return %s;", tmp)
+}
+
+func (g *gen) matchStmt(s *ast.MatchStmt) {
+	scrut := g.expr(s.Scrut)
+	tmp := g.fresh()
+	g.line("%s %s = %s;", g.ctype(g.typ(s.Scrut)), tmp, scrut)
+	en := g.typ(s.Scrut).(check.BasicEnum)
+	g.line("switch (%s.tag) {", tmp)
+	for _, arm := range s.Arms {
+		if arm.Variant == "_" {
+			g.line("default: {")
+		} else {
+			idx := g.variantIndex(en.Name, arm.Variant)
+			g.line("case %d: {", idx)
+		}
+		g.ind++
+		if arm.Bind != "" {
+			pt := g.info.EnumPayload[en.Name+"."+arm.Variant]
+			g.line("%s v_%s = %s.u.%s;", g.ctype(pt), arm.Bind, tmp, arm.Variant)
+		}
+		g.block(arm.Body)
+		g.line("break;")
+		g.ind--
+		g.line("}")
+	}
+	g.line("}")
+}
+
+func (g *gen) variantIndex(enum, name string) int {
+	for _, e := range g.f.Enums {
+		if e.Name != enum {
+			continue
+		}
+		for i, v := range e.Variants {
+			if v.Name == name {
+				return i
+			}
+		}
+	}
+	return 0
 }
 
 func (g *gen) ifStmt(s *ast.IfStmt, kw string) {
@@ -228,7 +375,36 @@ func (g *gen) let(s *ast.LetStmt) {
 		g.make(name, typ, m, g.info.Stack[m])
 		return
 	}
+	if ft, ok := typ.(check.FuncT); ok {
+		g.line("%s;", g.funcVar(ft, name, g.expr(s.Value)))
+		return
+	}
 	g.line("%s %s = %s;", g.ctype(typ), name, g.expr(s.Value))
+}
+
+func (g *gen) paramDecl(t check.Type, name string) string {
+	if ft, ok := t.(check.FuncT); ok {
+		return g.funcVar(ft, name, "")
+	}
+	return g.ctype(t) + " " + name
+}
+
+func (g *gen) funcVar(t check.FuncT, name, init string) string {
+	ret := "void"
+	if t.Result != nil && t.Result.String() != "void" {
+		ret = g.ctype(t.Result)
+	}
+	var ps []string
+	for _, p := range t.Params {
+		ps = append(ps, g.ctype(p))
+	}
+	if len(ps) == 0 {
+		ps = []string{"void"}
+	}
+	if init == "" {
+		return fmt.Sprintf("%s (*%s)(%s)", ret, name, strings.Join(ps, ", "))
+	}
+	return fmt.Sprintf("%s (*%s)(%s) = %s", ret, name, strings.Join(ps, ", "), init)
 }
 
 func (g *gen) make(name string, typ check.Type, m *ast.MakeExpr, stack bool) {
@@ -286,10 +462,26 @@ func (g *gen) expr(e ast.Expr) string {
 			return "true"
 		}
 		return "false"
+	case *ast.FloatLit:
+		return fmt.Sprintf("%.17g", e.Val)
+	case *ast.CharLit:
+		return fmt.Sprintf("((uint8_t)%d)", e.Val)
 	case *ast.Unary:
 		return fmt.Sprintf("(%s%s)", e.Op, g.expr(e.X))
 	case *ast.Binary:
-		return fmt.Sprintf("(%s %s %s)", g.expr(e.L), e.Op, g.expr(e.R))
+		return g.binary(e)
+	case *ast.BitSlice:
+		return g.bitSlice(e)
+	case *ast.TupleLit:
+		return g.tupleLit(e)
+	case *ast.Lambda:
+		return fmt.Sprintf("(&ftlu_lambda_%d_%d)", e.P.Line, e.P.Col)
+	case *ast.MethodCall:
+		args := []string{g.expr(e.Recv)}
+		for _, a := range e.Args {
+			args = append(args, g.expr(a))
+		}
+		return fmt.Sprintf("ftlu_%s(%s)", e.Name, strings.Join(args, ", "))
 	case *ast.Cast:
 		return fmt.Sprintf("((%s)(%s))", g.ctype(g.typ(e)), g.expr(e.X))
 	case *ast.Call:
@@ -306,7 +498,110 @@ func (g *gen) expr(e ast.Expr) string {
 }
 
 func (g *gen) field(e *ast.FieldExpr) string {
+	if _, ok := g.typ(e.X).(check.Tuple); ok {
+		return fmt.Sprintf("(%s).f%s", g.expr(e.X), e.Name)
+	}
 	return fmt.Sprintf("(%s).%s", g.expr(e.X), e.Name)
+}
+
+func (g *gen) binary(e *ast.Binary) string {
+	l := g.expr(e.L)
+	r := g.expr(e.R)
+	ts := g.typ(e).String()
+	if !g.debug && (e.Op == "+" || e.Op == "-" || e.Op == "*") && integralName(ts) {
+		return fmt.Sprintf("((%s)((%s)(%s) %s (%s)(%s)))", cSigned(ts), cUnsigned(ts), l, e.Op, cUnsigned(ts), r)
+	}
+	if e.Op == "<<" || e.Op == ">>" {
+		bits := widthBits(ts)
+		return fmt.Sprintf("((%s)((%s)(%s) %s (%s & %d)))", cSigned(ts), cUnsigned(ts), l, e.Op, r, bits-1)
+	}
+	return fmt.Sprintf("(%s %s %s)", l, e.Op, r)
+}
+
+func (g *gen) bitSlice(e *ast.BitSlice) string {
+	return fmt.Sprintf("((%s)(((uint64_t)(%s) >> (%s)) & ((%s) == 63 ? ~(uint64_t)0 : (((uint64_t)1 << ((%s) - (%s) + 1)) - 1))))",
+		g.ctype(g.typ(e)), g.expr(e.X), g.expr(e.Lo), g.expr(e.Hi), g.expr(e.Hi), g.expr(e.Lo))
+}
+
+func (g *gen) tupleLit(e *ast.TupleLit) string {
+	name := g.ctype(g.typ(e))
+	var b strings.Builder
+	fmt.Fprintf(&b, "(%s){", name)
+	for i, el := range e.Elems {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, ".f%d = %s", i, g.expr(el))
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+func integralName(s string) bool {
+	switch s {
+	case "int", "i64", "i32", "i16", "i8", "u64", "u32", "u16", "u8":
+		return true
+	default:
+		return false
+	}
+}
+
+func cSigned(s string) string {
+	switch s {
+	case "i8", "u8":
+		return "int8_t"
+	case "i16", "u16":
+		return "int16_t"
+	case "i32", "u32":
+		return "int32_t"
+	default:
+		return "int64_t"
+	}
+}
+
+func cUnsigned(s string) string {
+	switch s {
+	case "i8", "u8":
+		return "uint8_t"
+	case "i16", "u16":
+		return "uint16_t"
+	case "i32", "u32":
+		return "uint32_t"
+	default:
+		return "uint64_t"
+	}
+}
+
+func satLimits(s string) (string, string) {
+	switch s {
+	case "i8":
+		return "-128", "127"
+	case "i16":
+		return "-32768", "32767"
+	case "i32":
+		return "(-2147483647-1)", "2147483647"
+	case "u8":
+		return "0", "255"
+	case "u16":
+		return "0", "65535"
+	case "u32":
+		return "0", "4294967295LL"
+	default:
+		return "((-9223372036854775807LL)-1)", "9223372036854775807LL"
+	}
+}
+
+func widthBits(s string) int {
+	switch s {
+	case "i8", "u8":
+		return 8
+	case "i16", "u16":
+		return 16
+	case "i32", "u32":
+		return 32
+	default:
+		return 64
+	}
 }
 
 func (g *gen) structLit(e *ast.StructLit) string {
@@ -339,6 +634,19 @@ func (g *gen) index(e *ast.Index) string {
 }
 
 func (g *gen) call(e *ast.Call) string {
+	if e.Callee != nil {
+		var args []string
+		for _, a := range e.Args {
+			args = append(args, g.expr(a))
+		}
+		return fmt.Sprintf("((%s)(%s))", g.expr(e.Callee), strings.Join(args, ", "))
+	}
+	if en, idx, payload := g.variantOf(e.Func); en != "" {
+		if !payload {
+			return fmt.Sprintf("(FtlE_%s){%d}", en, idx)
+		}
+		return fmt.Sprintf("(FtlE_%s){%d, .u.%s = %s}", en, idx, e.Func, g.expr(e.Args[0]))
+	}
 	switch e.Func {
 	case "len":
 		return fmt.Sprintf("(%s).len", g.expr(e.Args[0]))
@@ -358,30 +666,115 @@ func (g *gen) call(e *ast.Call) string {
 		return g.printCall(e)
 	case "report":
 		return fmt.Sprintf("ftl_report(%s, %s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]), g.expr(e.Args[2]))
+	case "free":
+		if _, ok := g.typ(e.Args[0]).(check.Slice); ok {
+			return fmt.Sprintf("free((%s).ptr)", g.expr(e.Args[0]))
+		}
+		return fmt.Sprintf("free(%s)", g.expr(e.Args[0]))
+	case "fail":
+		return fmt.Sprintf("ftl_fail(%s)", g.expr(e.Args[0]))
+	case "popcount":
+		return fmt.Sprintf("(int64_t)__builtin_popcountll((uint64_t)(%s))", g.expr(e.Args[0]))
+	case "clz":
+		return fmt.Sprintf("(int64_t)__builtin_clzll((uint64_t)(%s))", g.expr(e.Args[0]))
+	case "ctz":
+		return fmt.Sprintf("(int64_t)__builtin_ctzll((uint64_t)(%s))", g.expr(e.Args[0]))
+	case "rotl":
+		return fmt.Sprintf("((%s)ftl_rotl((uint64_t)(%s), (uint64_t)(%s), %d))", g.ctype(g.typ(e)), g.expr(e.Args[0]), g.expr(e.Args[1]), widthBits(g.typ(e).String()))
+	case "rotr":
+		return fmt.Sprintf("((%s)ftl_rotr((uint64_t)(%s), (uint64_t)(%s), %d))", g.ctype(g.typ(e)), g.expr(e.Args[0]), g.expr(e.Args[1]), widthBits(g.typ(e).String()))
+	case "sat_add":
+		lo, hi := satLimits(g.typ(e).String())
+		return fmt.Sprintf("((%s)ftl_sat_add((int64_t)(%s), (int64_t)(%s), %s, %s))", g.ctype(g.typ(e)), g.expr(e.Args[0]), g.expr(e.Args[1]), lo, hi)
+	case "env":
+		return fmt.Sprintf("ftl_env(%s)", g.expr(e.Args[0]))
+	case "str_concat":
+		return fmt.Sprintf("ftl_str_concat(%s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]))
+	case "cstr":
+		return fmt.Sprintf("ftl_cstr(%s)", g.expr(e.Args[0]))
+	case "vec4i32":
+		return fmt.Sprintf("((FtlV4){%s, %s, %s, %s})", g.expr(e.Args[0]), g.expr(e.Args[1]), g.expr(e.Args[2]), g.expr(e.Args[3]))
+	case "lane":
+		return fmt.Sprintf("ftl_lane4(%s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]))
+	case "map_new":
+		return "ftl_map_new()"
+	case "map_set":
+		return fmt.Sprintf("ftl_map_set(%s, %s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]), g.expr(e.Args[2]))
+	case "map_get":
+		return fmt.Sprintf("ftl_map_get(%s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]))
+	case "map_has":
+		return fmt.Sprintf("ftl_map_has(%s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]))
+	case "thread_spawn":
+		return fmt.Sprintf("ftl_thread_spawn(%s)", g.expr(e.Args[0]))
+	case "thread_join":
+		return fmt.Sprintf("ftl_thread_join(%s)", g.expr(e.Args[0]))
+	case "chan_new":
+		return "ftl_chan_new()"
+	case "chan_send":
+		return fmt.Sprintf("ftl_chan_send(%s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]))
+	case "chan_recv":
+		return fmt.Sprintf("ftl_chan_recv(%s)", g.expr(e.Args[0]))
+	case "alloc_raw":
+		return fmt.Sprintf("ftl_alloc(%s, 1)", g.expr(e.Args[0]))
+	case "free_raw":
+		return fmt.Sprintf("free(%s)", g.expr(e.Args[0]))
+	case "store_u8":
+		return fmt.Sprintf("((uint8_t*)(%s))[0] = %s", g.expr(e.Args[0]), g.expr(e.Args[1]))
+	case "load_u8":
+		return fmt.Sprintf("((uint8_t*)(%s))[0]", g.expr(e.Args[0]))
 	default:
 		var args []string
 		for _, a := range e.Args {
 			args = append(args, g.expr(a))
 		}
-		return fmt.Sprintf("ftlu_%s(%s)", e.Func, strings.Join(args, ", "))
+		return fmt.Sprintf("%s(%s)", g.callName(e.Func), strings.Join(args, ", "))
 	}
+}
+
+func (g *gen) callName(name string) string {
+	for _, fn := range g.f.Funcs {
+		if fn.Name == name && fn.Extern {
+			return name
+		}
+	}
+	return "ftlu_" + name
+}
+
+func (g *gen) variantOf(name string) (string, int, bool) {
+	for _, e := range g.f.Enums {
+		for i, v := range e.Variants {
+			if v.Name == name {
+				return e.Name, i, v.Type != nil
+			}
+		}
+	}
+	return "", 0, false
 }
 
 func (g *gen) printCall(e *ast.Call) string {
 	arg := g.expr(e.Args[0])
-	kind := "int"
-	switch g.typ(e.Args[0]).String() {
-	case "i32":
-		kind = "i32"
+	s := g.typ(e.Args[0]).String()
+	name := "int"
+	expr := arg
+	switch s {
 	case "bool":
-		kind = "bool"
+		name = "bool"
 	case "str":
-		kind = "str"
+		name = "str"
+	case "f32", "f64":
+		name = "f64"
+		expr = "(double)(" + arg + ")"
+	case "u8", "u16", "u32", "u64":
+		name = "u64"
+		expr = "(uint64_t)(" + arg + ")"
+	case "i8", "i16", "i32", "int", "i64":
+		name = "int"
+		expr = "(int64_t)(" + arg + ")"
 	}
 	if e.Func == "print" {
-		return fmt.Sprintf("ftl_print_%s(%s)", kind, arg)
+		return fmt.Sprintf("ftl_print_%s(%s)", name, expr)
 	}
-	return fmt.Sprintf("ftl_println_%s(%s)", kind, arg)
+	return fmt.Sprintf("ftl_println_%s(%s)", name, expr)
 }
 
 func (g *gen) typ(e ast.Expr) check.Type {
@@ -392,14 +785,34 @@ func (g *gen) ctype(t check.Type) string {
 	switch t := t.(type) {
 	case check.Basic:
 		switch t.String() {
-		case "int", "untyped int":
+		case "int", "untyped int", "i64":
 			return "int64_t"
+		case "i8":
+			return "int8_t"
+		case "i16":
+			return "int16_t"
 		case "i32":
 			return "int32_t"
+		case "u8":
+			return "uint8_t"
+		case "u16":
+			return "uint16_t"
+		case "u32":
+			return "uint32_t"
+		case "u64":
+			return "uint64_t"
+		case "f32":
+			return "float"
+		case "f64", "untyped float":
+			return "double"
 		case "bool":
 			return "bool"
 		case "str":
 			return "FtlStr"
+		case "rawptr":
+			return "void*"
+		case "vec4i32":
+			return "FtlV4"
 		case "void":
 			return "void"
 		}
@@ -407,8 +820,46 @@ func (g *gen) ctype(t check.Type) string {
 		return g.sliceName(t.Elem)
 	case check.Struct:
 		return "FtlS_" + t.Name
+	case check.Tuple:
+		return g.tupleName(t)
+	case check.FuncT:
+		return g.funcPtr(t)
+	case check.BasicEnum:
+		return "FtlE_" + t.Name
 	}
 	return "int64_t"
+}
+
+func (g *gen) tupleName(t check.Tuple) string {
+	name := "FtlTup"
+	for _, e := range t.Elems {
+		name += "_" + strings.ReplaceAll(e.String(), " ", "")
+	}
+	if _, ok := g.extras[name]; !ok && g.extras != nil {
+		var b strings.Builder
+		fmt.Fprintf(&b, "typedef struct {\n")
+		for i, e := range t.Elems {
+			fmt.Fprintf(&b, "    %s f%d;\n", g.ctype(e), i)
+		}
+		fmt.Fprintf(&b, "} %s;\n", name)
+		g.extras[name] = b.String()
+	}
+	return name
+}
+
+func (g *gen) funcPtr(t check.FuncT) string {
+	ret := "void"
+	if t.Result != nil && t.Result.String() != "void" {
+		ret = g.ctype(t.Result)
+	}
+	var ps []string
+	for _, p := range t.Params {
+		ps = append(ps, g.ctype(p))
+	}
+	if len(ps) == 0 {
+		ps = []string{"void"}
+	}
+	return fmt.Sprintf("%s (*)(%s)", ret, strings.Join(ps, ", "))
 }
 
 func (g *gen) sliceName(elem check.Type) string {
@@ -421,6 +872,8 @@ func (g *gen) sliceName(elem check.Type) string {
 		return "FtlSlice_bool"
 	case "str":
 		return "FtlSlice_str"
+	case "i8", "i16", "u8", "u16", "u32", "u64", "f32", "f64":
+		// fall through to the generated typedef
 	}
 	name := "FtlSlice_" + strings.ReplaceAll(elem.String(), " ", "_")
 	if _, ok := g.extras[name]; !ok && g.extras != nil {
@@ -580,6 +1033,9 @@ func (g *gen) symOf(e ast.Expr) sym {
 }
 
 func (g *gen) proven(ix *ast.Index) bool {
+	if g.debug {
+		return false
+	}
 	return g.prove(ix.I, g.lengthSym(ix.X))
 }
 

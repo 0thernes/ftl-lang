@@ -87,6 +87,37 @@ fn main() {
 	}
 }
 
+func TestV1BitsEnumsGenerics(t *testing.T) {
+	out := buildAndRun(t, `
+const TEN: int = 10;
+enum Opt { None, Some(int), }
+fn id<T>(x: T) -> T { return x; }
+struct Point { x: int; y: int; }
+fn (p: Point) manhattan() -> int {
+    var x: int = p.x;
+    if x < 0 { x = 0 - x; }
+    return x + p.y;
+}
+fn main() {
+    println(id::<int>(TEN));
+    println(popcount(7));
+    println((15 as u8)[3..0]);
+    var p: Point = Point { x: 3, y: 4 };
+    println(p.manhattan());
+    var o: Opt = Some(4);
+    match o {
+        None -> { println(0); }
+        Some(v) -> { println(v); }
+    }
+    println(1.5 + 2.5);
+    println(rotl(1 as u8, 1 as u8));
+}
+`)
+	if out != "10\n3\n15\n7\n4\n4\n2\n" {
+		t.Fatalf("got %q", out)
+	}
+}
+
 func TestBoundsTrap(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "oob.ftl")

@@ -1,14 +1,14 @@
 # FTL
 
-FTL is a compiled language for programs that should run like careful C, with bounds checks that the compiler deletes when it can prove them redundant. v0 is a real compiler: `.ftl` source in, a native binary out, via C and `gcc -O3`.
+FTL is what bits and binary should have been.
 
-It is by **0thernes (Alex Donahue)**.
+It is a compiled language by **0thernes (Alex Donahue)**. Widths, layout, and allocations are written down. Bounds checks stay until the compiler proves they cannot fire. Integer `+` `-` `*` wrap, on purpose. The default backend is C and `gcc -O3` (or `cc` when `gcc` is not on `PATH`). `ftl build --backend=native` writes a Linux x86-64 ELF with no C compiler in that path; it is not the default, because on the flagship benchmark the C backend is faster.
 
 The name is the ambition, not a measurement of physics. A compiled language cannot outrun well-tuned native code that does the same work. What it can do is make the straightforward program be that native code. On the [Levenshtein benchmark from bddicken/languages](https://github.com/bddicken/languages/tree/48fce55eef1aab3d88cbc969ae0824d6fca31fcc/levenshtein), the FTL program is ordinary Wagner-Fischer and the generated binary is faster than the upstream C, Rust, and Zig entries on this machine. A C function written the same way lands on the same time. That is the ceiling, and v0 reaches it.
 
 ## Quickstart
 
-You need Go 1.22 or newer and `gcc`.
+You need Go 1.22 or newer and a C compiler (`gcc`, or `cc` / clang). On Windows, install MinGW-w64 so `gcc` is on `PATH`, then the same commands. `FTL_CC` overrides the compiler. `ftl build --debug` is `-O0 -g -ftrapv` and keeps every bounds check. `ftl build --backend=native` is Linux x86-64 only.
 
 ```bash
 make
@@ -45,30 +45,37 @@ Rules, followed here:
 - The timed region is the distances call. The sum is taken after the clock stops.
 - Every implementation prints the same checksum.
 
-Blood, the bar at the top of that chart (304.9 ms, ahead of Zig 379.5, C 391.5, Rust 399.3), is [anomalyco/blood](https://github.com/anomalyco/blood), Kit Langton's systems language. As of 13 Dec 2026 the compiler source is not public (the repository says it lands the following week), so Blood cannot be built on this machine. Those chart times are also from another computer: upstream C is about 71 ms here and 391 ms on the chart, so the milliseconds do not transfer. FTL is not claimed to have beaten Blood.
-
-Python at 24.5 s and Ruby at 35.9 s on the chart were not re-run. The comparison below is the three native entries the harness builds.
+Blood, the bar at the top of that chart, is [anomalyco/blood](https://github.com/anomalyco/blood). Checked again on 14 Dec 2026: the GitHub releases list is empty, the repository has no compiler sources, and [blood-lang.org](https://blood-lang.org/) still says the compiler arrives later. The published binaries are `bgrep`, `bfd`, `bdu`, `bjq`, and `bawk`, not a compiler. There is nothing to put in this harness. The chart's 304.9 ms is from another machine (upstream C is ~70 ms here and 391 ms there). FTL is not claimed to have beaten Blood.
 
 ## Results
 
-Measured on this machine, two back-to-back passes. Each process warms up for 500 ms, then times `distances()` until 3000 ms of in-process samples have accumulated. Clock is `CLOCK_MONOTONIC` (Rust `Instant`, Zig `std.time.Timer`). Checksum was 554324 every time.
+One pass, 200 ms warmup, then 1200 ms of in-process samples. Checksum **554324** every time. **44,919,840** DP cells per call. Nanoseconds per cell is `mean_ms * 1e6 / 44919840`.
 
-Host: Linux 6.12.115+, x86_64 KVM, 4 vCPUs, `Intel(R) Xeon(R) Processor` (family 6, model 207, AVX-512), 16 GB RAM. gcc 13.3.0, rustc 1.83.0, Zig 0.14.1.
+Host: Linux 6.12.115+, x86_64 KVM, 4 vCPUs, `Intel(R) Xeon(R) Processor` (family 6, model 207, AVX-512), 16 GB RAM. gcc/gfortran/GNAT 13.3.0, rustc 1.83.0, Zig 0.14.1, SBCL 2.2.9.debian.
 
-Pass B, the second pass:
+| Language | mean ms | ns/cell |
+| --- | ---: | ---: |
+| **FTL** (C backend) | **42.594** | **0.948** |
+| Fortran `gfortran -O3` | 60.748 | 1.352 |
+| Rust release / `u32` | 64.326 | 1.432 |
+| C upstream `gcc -O3` | 70.470 | 1.569 |
+| Hand-written assembly row | 102.244 | 2.276 |
+| Zig ReleaseFast | 113.344 | 2.523 |
+| Ada two-row `gnatmake -O3` | 137.221 | 3.055 |
+| SBCL `(speed 3) (safety 0)` | 189.141 | 4.210 |
 
-| Language | How it was built | mean ms | stddev | min | max | runs |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **FTL** | `gcc -O3 -march=native` | **44.681** | 1.820 | 42.556 | 48.088 | 68 |
-| Rust | `rustc -C opt-level=3 -C lto=fat -C codegen-units=1 -C panic=abort`, assertions and overflow checks off | 65.294 | 4.811 | 63.100 | 88.760 | 46 |
-| C | upstream `gcc -O3` | 70.839 | 0.601 | 70.384 | 73.165 | 43 |
-| Zig | upstream `levenshtein.zig`, `zig build-exe -O ReleaseFast` | 112.093 | 0.786 | 111.484 | 114.094 | 27 |
+FTL still leads. The assembly row is the same recurrence scheduled by hand in GAS; GCC's loop is faster, so that asm is not a ceiling FTL missed. A scalar C swap measured on this host was 42.8 ms, the same band as FTL. Upstream Ada `code.adb` is the legacy full-matrix program and was not timed.
 
-Pass A, same binaries, same method: FTL 43.882 (stddev 5.640), Rust 63.624, C 70.413, Zig 112.739. Same order.
+### Other kernels
 
-FTL **wins**. Against the second pass it is 1.59× the speed of upstream C (26 ms less per call), 1.46× Rust, and 2.51× Zig. `-march=native` is not the reason: an earlier pass of FTL built with plain `gcc -O3` was within the noise of the `-march=native` binary, and upstream C rebuilt with `-march=native` was slightly slower (74.1 ms mean on that pass).
+`loops(10, 0)` does 1e8 inner iterations. `fib(35)` does 29,860,703 calls.
 
-The C reference copies its previous row on every character. A hand-written C swap of the same two rows, on this host, measured 42.8 ms, which is the FTL minimum. FTL ties that C, and beats the C that the benchmark actually ships.
+| Program | FTL C backend | FTL native ELF | hand-written C |
+| --- | ---: | ---: | ---: |
+| `fib(35)` | 14.1 ms, 0.47 ns/call | 64.3 ms, 2.15 ns/call | |
+| `loops(10, 0)` | 314 ms, 3.14 ns/iter | 316 ms, 3.16 ns/iter | 188 ms, 1.88 ns/iter |
+
+The native backend stays off by default. It loses on Fibonacci, ties its own C backend on this loops kernel, and does not yet run the Levenshtein file harness. [docs/ROADMAP.md](docs/ROADMAP.md) lists a future JIT and an FPGA/HLS backend. Neither is started.
 
 ## What the compiler does
 
@@ -78,7 +85,7 @@ Nothing in the compiler names Levenshtein. The program in `examples/levenshtein.
 2. **Bounds checks are removed only when they are proved redundant.** The inner loop's indexes are the loop variable or that variable minus one, and the array length is the loop bound (or one more than a `len` captured in a `let`). Those are emitted as plain pointer arithmetic. A check GCC could not delete made the same kernel about 8× slower in a throwaway experiment, so this proof is the difference between winning and losing.
 3. **`min3` is an ordinary function in the generated file.** `gcc -O3` inlines it. There is no builtin for edit distance.
 
-Zig pays for two heap row allocations per pair (an arena, matching upstream `run.zig`). Rust pays for two `Vec`s per pair and still has to swap, which is why it beats C's copy and loses to FTL's stack rows. See [docs/DESIGN.md](docs/DESIGN.md) for the memory model and the safety holes v0 still has: no `free`, no division-by-zero trap, signed overflow left to C.
+Zig pays for two heap row allocations per pair (an arena, matching upstream `run.zig`). Rust pays for two `Vec`s per pair and still has to swap, which is why it beats C's copy and loses to FTL's stack rows. Integer `+` `-` `*` wrap via unsigned arithmetic, so that overflow is defined. See [docs/DESIGN.md](docs/DESIGN.md), [docs/SPEC.md](docs/SPEC.md), and [docs/ROADMAP.md](docs/ROADMAP.md). Syntax highlighting lives in `editors/`.
 
 ## Layout
 

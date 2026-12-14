@@ -3,6 +3,7 @@ package check
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/0thernes/ftl/internal/ast"
 )
@@ -16,12 +17,23 @@ type Type interface {
 type kind int
 
 const (
-	kindInt kind = iota
+	kindInt kind = iota // i64, also spelled int
+	kindI8
+	kindI16
 	kindI32
+	kindU8
+	kindU16
+	kindU32
+	kindU64
+	kindF32
+	kindF64
 	kindBool
 	kindStr
+	kindRaw
+	kindVec4
 	kindVoid
 	kindUntyped
+	kindUntypedFloat
 )
 
 // Basic is int, i32, bool, str, void, or an untyped integer.
@@ -32,16 +44,38 @@ func (b Basic) String() string {
 	switch b.K {
 	case kindInt:
 		return "int"
+	case kindI8:
+		return "i8"
+	case kindI16:
+		return "i16"
 	case kindI32:
 		return "i32"
+	case kindU8:
+		return "u8"
+	case kindU16:
+		return "u16"
+	case kindU32:
+		return "u32"
+	case kindU64:
+		return "u64"
+	case kindF32:
+		return "f32"
+	case kindF64:
+		return "f64"
 	case kindBool:
 		return "bool"
 	case kindStr:
 		return "str"
+	case kindRaw:
+		return "rawptr"
+	case kindVec4:
+		return "vec4i32"
 	case kindVoid:
 		return "void"
 	case kindUntyped:
 		return "untyped int"
+	case kindUntypedFloat:
+		return "untyped float"
 	default:
 		return "type"
 	}
@@ -70,12 +104,95 @@ func (s Struct) String() string { return s.Name }
 
 var (
 	tInt     = Basic{kindInt}
+	tI8      = Basic{kindI8}
+	tI16     = Basic{kindI16}
 	tI32     = Basic{kindI32}
+	tU8      = Basic{kindU8}
+	tU16     = Basic{kindU16}
+	tU32     = Basic{kindU32}
+	tU64     = Basic{kindU64}
+	tF32     = Basic{kindF32}
+	tF64     = Basic{kindF64}
 	tBool    = Basic{kindBool}
 	tStr     = Basic{kindStr}
+	tRaw     = Basic{kindRaw}
+	tVec4    = Basic{kindVec4}
 	tVoid    = Basic{kindVoid}
 	tUntyped = Basic{kindUntyped}
+	tUFloat  = Basic{kindUntypedFloat}
 )
+
+func namedBasic(name string) (Basic, bool) {
+	switch name {
+	case "int", "i64":
+		return tInt, true
+	case "i8":
+		return tI8, true
+	case "i16":
+		return tI16, true
+	case "i32":
+		return tI32, true
+	case "u8", "byte":
+		return tU8, true
+	case "u16":
+		return tU16, true
+	case "u32":
+		return tU32, true
+	case "u64":
+		return tU64, true
+	case "f32":
+		return tF32, true
+	case "f64":
+		return tF64, true
+	case "bool":
+		return tBool, true
+	case "str":
+		return tStr, true
+	case "rawptr":
+		return tRaw, true
+	case "vec4i32":
+		return tVec4, true
+	default:
+		return Basic{}, false
+	}
+}
+
+// Tuple is an anonymous product.
+type Tuple struct{ Elems []Type }
+
+func (t Tuple) isType() {}
+func (t Tuple) String() string {
+	s := "("
+	for i, e := range t.Elems {
+		if i > 0 {
+			s += ", "
+		}
+		s += e.String()
+	}
+	return s + ")"
+}
+
+// FuncT is a function value.
+type FuncT struct {
+	Params []Type
+	Result Type
+}
+
+func (f FuncT) isType() {}
+func (f FuncT) String() string {
+	s := "fn("
+	for i, p := range f.Params {
+		if i > 0 {
+			s += ", "
+		}
+		s += p.String()
+	}
+	s += ")"
+	if f.Result != nil && !isVoid(f.Result) {
+		s += " -> " + f.Result.String()
+	}
+	return s
+}
 
 // Typed is the type of an expression, plus a constant value when it is untyped.
 type Typed struct {
@@ -85,13 +202,14 @@ type Typed struct {
 
 // Info is the type checker's output, consumed by code generation.
 type Info struct {
-	Exprs   map[ast.Expr]Typed
-	Lets    map[*ast.LetStmt]Type
-	Stack   map[*ast.MakeExpr]bool
-	Structs map[string]Struct
-	Params  map[*ast.FuncDecl][]Type
-	Results map[*ast.FuncDecl]Type
-	Main    *ast.FuncDecl
+	Exprs       map[ast.Expr]Typed
+	Lets        map[*ast.LetStmt]Type
+	Stack       map[*ast.MakeExpr]bool
+	Structs     map[string]Struct
+	EnumPayload map[string]Type
+	Params      map[*ast.FuncDecl][]Type
+	Results     map[*ast.FuncDecl]Type
+	Main        *ast.FuncDecl
 }
 
 type checkErr struct{ msg string }
@@ -99,8 +217,9 @@ type checkErr struct{ msg string }
 func (e checkErr) Error() string { return e.msg }
 
 type symbol struct {
-	typ Type
-	mut bool
+	typ   Type
+	mut   bool
+	owner *ast.FuncDecl
 }
 
 type scope struct {
@@ -125,20 +244,24 @@ type sig struct {
 }
 
 // Check type-checks f.
-func Check(f *ast.File) (*Info, error) {
+func Check(f *ast.File) (info *Info, err error) {
 	c := &checker{
 		info: &Info{
-			Exprs:   map[ast.Expr]Typed{},
-			Lets:    map[*ast.LetStmt]Type{},
-			Stack:   map[*ast.MakeExpr]bool{},
-			Structs: map[string]Struct{},
-			Params:  map[*ast.FuncDecl][]Type{},
-			Results: map[*ast.FuncDecl]Type{},
+			Exprs:       map[ast.Expr]Typed{},
+			Lets:        map[*ast.LetStmt]Type{},
+			Stack:       map[*ast.MakeExpr]bool{},
+			Structs:     map[string]Struct{},
+			EnumPayload: map[string]Type{},
+			Params:      map[*ast.FuncDecl][]Type{},
+			Results:     map[*ast.FuncDecl]Type{},
 		},
-		structs: map[string]*Struct{},
-		funcs:   map[string]*sig{},
+		structs:  map[string]*Struct{},
+		funcs:    map[string]*sig{},
+		methods:  map[string]map[string]*sig{},
+		enums:    map[string]*enumInfo{},
+		variants: map[string]*variantInfo{},
+		generic:  map[string]*ast.FuncDecl{},
 	}
-	var err error
 	defer func() {
 		if r := recover(); r != nil {
 			if e, ok := r.(checkErr); ok {
@@ -149,23 +272,49 @@ func Check(f *ast.File) (*Info, error) {
 		}
 	}()
 	c.collect(f)
+	c.push()
+	for _, cn := range f.Consts {
+		c.checkConst(cn)
+	}
 	for _, fn := range f.Funcs {
+		if len(fn.TypeParams) > 0 || fn.Extern || fn.Body == nil {
+			continue
+		}
 		c.checkFunc(fn)
 		c.escape(fn)
 	}
+	c.pop()
 	if err != nil {
 		return nil, err
 	}
 	return c.info, nil
 }
 
+type enumInfo struct {
+	name     string
+	variants []variantInfo
+}
+
+type variantInfo struct {
+	enum    string
+	name    string
+	index   int
+	payload Type // nil if unit
+	unit    bool
+}
+
 type checker struct {
-	info    *Info
-	structs map[string]*Struct
-	funcs   map[string]*sig
-	scope   *scope
-	fn      *ast.FuncDecl
-	letInit bool
+	info     *Info
+	structs  map[string]*Struct
+	funcs    map[string]*sig
+	methods  map[string]map[string]*sig
+	enums    map[string]*enumInfo
+	variants map[string]*variantInfo
+	generic  map[string]*ast.FuncDecl
+	scope    *scope
+	fn       *ast.FuncDecl
+	letInit  bool
+	file     *ast.File
 }
 
 func (c *checker) err(p ast.Pos, msg string) {
@@ -182,10 +331,31 @@ func (c *checker) define(p ast.Pos, name string, typ Type, mut bool) {
 	if _, ok := builtins[name]; ok {
 		c.err(p, fmt.Sprintf("%s is a builtin", name))
 	}
-	c.scope.syms[name] = &symbol{typ: typ, mut: mut}
+	c.scope.syms[name] = &symbol{typ: typ, mut: mut, owner: c.fn}
 }
 
 func (c *checker) collect(f *ast.File) {
+	c.file = f
+	for _, e := range f.Enums {
+		if _, ok := c.enums[e.Name]; ok {
+			c.err(e.P, fmt.Sprintf("enum %s redefined", e.Name))
+		}
+		info := &enumInfo{name: e.Name}
+		for i, v := range e.Variants {
+			vi := variantInfo{enum: e.Name, name: v.Name, index: i, unit: v.Type == nil}
+			if v.Type != nil {
+				vi.payload = c.resolve(v.Type)
+				vi.unit = false
+				c.info.EnumPayload[e.Name+"."+v.Name] = vi.payload
+			}
+			if _, ok := c.variants[v.Name]; ok {
+				c.err(v.P, fmt.Sprintf("variant %s redefined", v.Name))
+			}
+			c.variants[v.Name] = &vi
+			info.variants = append(info.variants, vi)
+		}
+		c.enums[e.Name] = info
+	}
 	for _, s := range f.Structs {
 		if _, ok := c.structs[s.Name]; ok {
 			c.err(s.P, fmt.Sprintf("struct %s redefined", s.Name))
@@ -205,33 +375,7 @@ func (c *checker) collect(f *ast.File) {
 		c.info.Structs[s.Name] = *st
 	}
 	for _, fn := range f.Funcs {
-		if _, ok := c.funcs[fn.Name]; ok {
-			c.err(fn.P, fmt.Sprintf("function %s redefined", fn.Name))
-		}
-		if _, ok := builtins[fn.Name]; ok {
-			c.err(fn.P, fmt.Sprintf("%s is a builtin", fn.Name))
-		}
-		sg := &sig{decl: fn, result: tVoid}
-		seen := map[string]bool{}
-		for _, p := range fn.Params {
-			if seen[p.Name] {
-				c.err(p.P, fmt.Sprintf("duplicate parameter %s", p.Name))
-			}
-			seen[p.Name] = true
-			sg.params = append(sg.params, c.resolve(p.Type))
-		}
-		if fn.Result != nil {
-			sg.result = c.resolve(fn.Result)
-			if isVoid(sg.result) {
-				c.err(fn.P, "function result cannot be void; omit the result type")
-			}
-		}
-		c.funcs[fn.Name] = sg
-		c.info.Params[fn] = sg.params
-		c.info.Results[fn] = sg.result
-		if fn.Name == "main" {
-			c.info.Main = fn
-		}
+		c.collectFunc(fn)
 	}
 	if c.info.Main == nil {
 		c.err(ast.Pos{Line: 1, Col: 1}, "program needs fn main")
@@ -245,39 +389,134 @@ func (c *checker) collect(f *ast.File) {
 	}
 }
 
-func (c *checker) resolve(t ast.TypeExpr) Type {
-	switch t := t.(type) {
-	case *ast.NamedType:
-		switch t.Name {
-		case "int":
-			return tInt
-		case "i32":
-			return tI32
-		case "bool":
-			return tBool
-		case "str":
-			return tStr
-		default:
-			st, ok := c.structs[t.Name]
-			if !ok {
-				c.err(t.P, fmt.Sprintf("unknown type %s", t.Name))
-			}
-			return *st
+func (c *checker) collectFunc(fn *ast.FuncDecl) {
+	key := fn.Name
+	if fn.Receiver != nil {
+		nt, ok := fn.Receiver.Type.(*ast.NamedType)
+		if !ok {
+			c.err(fn.Receiver.P, "method receiver must be a named type")
 		}
-	case *ast.SliceType:
-		return Slice{Elem: c.resolve(t.Elem)}
-	default:
-		c.err(t.At(), "invalid type")
-		return tVoid
+		key = nt.Name + "_" + fn.Name
+		if c.methods[nt.Name] == nil {
+			c.methods[nt.Name] = map[string]*sig{}
+		}
+	}
+	if _, ok := c.funcs[key]; ok {
+		c.err(fn.P, fmt.Sprintf("function %s redefined", key))
+	}
+	if fn.Receiver == nil {
+		if _, ok := builtins[fn.Name]; ok {
+			c.err(fn.P, fmt.Sprintf("%s is a builtin", fn.Name))
+		}
+	}
+	if len(fn.TypeParams) > 0 {
+		c.generic[fn.Name] = fn
+		return
+	}
+	sg := &sig{decl: fn, result: tVoid}
+	seen := map[string]bool{}
+	if fn.Receiver != nil {
+		sg.params = append(sg.params, c.resolve(fn.Receiver.Type))
+	}
+	for _, p := range fn.Params {
+		if seen[p.Name] {
+			c.err(p.P, fmt.Sprintf("duplicate parameter %s", p.Name))
+		}
+		seen[p.Name] = true
+		sg.params = append(sg.params, c.resolve(p.Type))
+	}
+	if fn.Result != nil {
+		sg.result = c.resolve(fn.Result)
+		if isVoid(sg.result) {
+			c.err(fn.P, "function result cannot be void; omit the result type")
+		}
+	}
+	c.funcs[key] = sg
+	c.info.Params[fn] = sg.params
+	c.info.Results[fn] = sg.result
+	if fn.Receiver != nil {
+		nt := fn.Receiver.Type.(*ast.NamedType)
+		c.methods[nt.Name][fn.Name] = sg
+	}
+	if fn.Name == "main" && fn.Receiver == nil {
+		c.info.Main = fn
 	}
 }
 
+func (c *checker) checkConst(cn *ast.ConstDecl) {
+	tv := c.expr(cn.Value)
+	want := c.resolve(cn.Type)
+	c.adapt(cn.Value.At(), tv, want)
+	c.note(cn.Value, want, tv.Const)
+	c.define(cn.P, cn.Name, want, false)
+}
+
+func (c *checker) resolve(t ast.TypeExpr) Type {
+	switch t := t.(type) {
+	case *ast.NamedType:
+		if b, ok := namedBasic(t.Name); ok {
+			return b
+		}
+		if st, ok := c.structs[t.Name]; ok {
+			return *st
+		}
+		if e, ok := c.enums[t.Name]; ok {
+			return BasicEnum{Name: e.name}
+		}
+		c.err(t.P, fmt.Sprintf("unknown type %s", t.Name))
+	case *ast.SliceType:
+		return Slice{Elem: c.resolve(t.Elem)}
+	case *ast.FuncTypeExpr:
+		if t.P.Col < 0 {
+			var elems []Type
+			for _, p := range t.Params {
+				elems = append(elems, c.resolve(p))
+			}
+			return Tuple{Elems: elems}
+		}
+		var params []Type
+		for _, p := range t.Params {
+			params = append(params, c.resolve(p))
+		}
+		var res Type = tVoid
+		if t.Result != nil {
+			res = c.resolve(t.Result)
+		}
+		return FuncT{Params: params, Result: res}
+	default:
+		c.err(t.At(), "invalid type")
+	}
+	return tVoid
+}
+
+// BasicEnum is a tagged union named in source.
+type BasicEnum struct{ Name string }
+
+func (e BasicEnum) isType()        {}
+func (e BasicEnum) String() string { return e.Name }
+
 func (c *checker) checkFunc(fn *ast.FuncDecl) {
+	if fn.Body == nil {
+		return
+	}
 	c.fn = fn
 	c.push()
-	sg := c.funcs[fn.Name]
-	for i, p := range fn.Params {
+	key := fn.Name
+	if fn.Receiver != nil {
+		nt := fn.Receiver.Type.(*ast.NamedType)
+		key = nt.Name + "_" + fn.Name
+		c.define(fn.Receiver.P, fn.Receiver.Name, c.resolve(fn.Receiver.Type), false)
+	}
+	sg := c.funcs[key]
+	start := 0
+	if fn.Receiver != nil {
+		start = 1
+	}
+	pi := 0
+	for i := start; i < len(sg.params); i++ {
+		p := fn.Params[pi]
 		c.define(p.P, p.Name, sg.params[i], false)
+		pi++
 	}
 	c.checkBlock(fn.Body)
 	c.pop()
@@ -346,7 +585,12 @@ func (c *checker) checkStmt(s ast.Stmt) {
 		c.checkBlock(s.Body)
 		c.pop()
 	case *ast.ReturnStmt:
-		want := c.funcs[c.fn.Name].result
+		key := c.fn.Name
+		if c.fn.Receiver != nil {
+			nt := c.fn.Receiver.Type.(*ast.NamedType)
+			key = nt.Name + "_" + c.fn.Name
+		}
+		want := c.funcs[key].result
 		if s.Value == nil {
 			if !isVoid(want) {
 				c.err(s.P, "missing return value")
@@ -361,6 +605,10 @@ func (c *checker) checkStmt(s ast.Stmt) {
 		c.note(s.Value, want, got.Const)
 	case *ast.ExprStmt:
 		c.expr(s.X)
+	case *ast.DeferStmt:
+		c.checkStmt(s.Body)
+	case *ast.MatchStmt:
+		c.checkMatch(s)
 	default:
 		c.err(s.At(), "unknown statement")
 	}
@@ -411,6 +659,19 @@ func (c *checker) assign(s *ast.AssignStmt) {
 
 func (c *checker) fieldType(f *ast.FieldExpr) (Type, string) {
 	base := c.expr(f.X)
+	if tup, ok := base.T.(Tuple); ok {
+		idx := 0
+		for _, c0 := range f.Name {
+			if c0 < '0' || c0 > '9' {
+				c.err(f.P, "tuple fields are .0, .1, ...")
+			}
+			idx = idx*10 + int(c0-'0')
+		}
+		if idx < 0 || idx >= len(tup.Elems) {
+			c.err(f.P, "tuple index out of range")
+		}
+		return tup.Elems[idx], rootName(f.X)
+	}
 	st, ok := base.T.(Struct)
 	if !ok {
 		c.err(f.P, "field access on a non-struct")
@@ -441,11 +702,22 @@ func (c *checker) expr(e ast.Expr) Typed {
 	case *ast.Ident:
 		sym := c.scope.lookup(e.Name)
 		if sym == nil {
+			if v, ok := c.variants[e.Name]; ok && v.unit {
+				return c.put(e, BasicEnum{Name: v.enum}, nil)
+			}
 			c.err(e.P, fmt.Sprintf("undefined %s", e.Name))
+		}
+		if c.fn != nil && strings.HasPrefix(c.fn.Name, "lambda_") && sym.owner != nil && sym.owner != c.fn {
+			c.err(e.P, "closures that capture locals are not in this version; pass the value as a parameter")
 		}
 		return c.put(e, sym.typ, nil)
 	case *ast.IntLit:
 		return c.put(e, tUntyped, &e.Val)
+	case *ast.FloatLit:
+		return c.put(e, tUFloat, nil)
+	case *ast.CharLit:
+		v := int64(e.Val)
+		return c.put(e, tU8, &v)
 	case *ast.StrLit:
 		return c.put(e, tStr, nil)
 	case *ast.BoolLit:
@@ -457,6 +729,12 @@ func (c *checker) expr(e ast.Expr) Typed {
 				c.err(e.P, "! expects bool")
 			}
 			return c.put(e, tBool, nil)
+		}
+		if e.Op == "~" {
+			if !isIntegral(x.T) && !isUntyped(x.T) {
+				c.err(e.P, "~ expects an integer")
+			}
+			return c.put(e, x.T, nil)
 		}
 		if !isNumeric(x.T) {
 			c.err(e.P, "unary minus expects a number")
@@ -539,6 +817,33 @@ func (c *checker) expr(e ast.Expr) Typed {
 			c.adapt(f.Value.At(), got, want)
 		}
 		return c.put(e, *st, nil)
+	case *ast.BitSlice:
+		x := c.expr(e.X)
+		if !isIntegral(x.T) && !isUntyped(x.T) {
+			c.err(e.P, "bit slice expects an integer")
+		}
+		c.expr(e.Hi)
+		c.expr(e.Lo)
+		typ := x.T
+		if isUntyped(typ) {
+			typ = tInt
+		}
+		return c.put(e, typ, nil)
+	case *ast.TupleLit:
+		var elems []Type
+		for _, el := range e.Elems {
+			tv := c.expr(el)
+			if isUntyped(tv.T) {
+				tv.T = tInt
+				c.note(el, tInt, tv.Const)
+			}
+			elems = append(elems, tv.T)
+		}
+		return c.put(e, Tuple{Elems: elems}, nil)
+	case *ast.Lambda:
+		return c.checkLambda(e)
+	case *ast.MethodCall:
+		return c.checkMethod(e)
 	default:
 		c.err(e.At(), "unknown expression")
 	}
@@ -548,6 +853,12 @@ func (c *checker) expr(e ast.Expr) Typed {
 func (c *checker) binary(e *ast.Binary) Typed {
 	l := c.expr(e.L)
 	r := c.expr(e.R)
+	if l.T.String() == "vec4i32" && r.T.String() == "vec4i32" {
+		switch e.Op {
+		case "+", "-", "*", "&", "|", "^":
+			return c.put(e, tVec4, nil)
+		}
+	}
 	switch e.Op {
 	case "&&", "||":
 		if !isBool(l.T) || !isBool(r.T) {
@@ -575,6 +886,17 @@ func (c *checker) binary(e *ast.Binary) Typed {
 		if !ok || !isNumeric(lt) || !same(lt, rt) {
 			c.err(e.P, fmt.Sprintf("%s does not apply to %s and %s", e.Op, l.T, r.T))
 		}
+		if e.Op == "%" && isFloat(lt) {
+			c.err(e.P, "% does not apply to floats")
+		}
+		c.note(e.L, lt, l.Const)
+		c.note(e.R, rt, r.Const)
+		return c.put(e, lt, nil)
+	case "&", "|", "^", "<<", ">>":
+		lt, rt, ok := c.unifyPair(l, r)
+		if !ok || !isIntegral(lt) || !same(lt, rt) {
+			c.err(e.P, fmt.Sprintf("%s expects two integers of the same type", e.Op))
+		}
 		c.note(e.L, lt, l.Const)
 		c.note(e.R, rt, r.Const)
 		return c.put(e, lt, nil)
@@ -585,11 +907,49 @@ func (c *checker) binary(e *ast.Binary) Typed {
 }
 
 func (c *checker) call(e *ast.Call) Typed {
+	if e.Callee != nil {
+		ft, ok := c.expr(e.Callee).T.(FuncT)
+		if !ok {
+			c.err(e.P, "call of a non-function")
+		}
+		if len(e.Args) != len(ft.Params) {
+			c.err(e.P, "wrong number of arguments")
+		}
+		for i, arg := range e.Args {
+			got := c.expr(arg)
+			c.adapt(arg.At(), got, ft.Params[i])
+		}
+		return c.put(e, ft.Result, nil)
+	}
+	if len(e.TypeArgs) > 0 {
+		return c.instantiate(e)
+	}
+	if v, ok := c.variants[e.Func]; ok {
+		return c.construct(e, v)
+	}
 	if _, ok := builtins[e.Func]; ok {
 		return c.builtin(e)
 	}
 	sg, ok := c.funcs[e.Func]
 	if !ok {
+		if sym := c.scope.lookup(e.Func); sym != nil {
+			if ft, isFn := sym.typ.(FuncT); isFn {
+				if len(e.Args) != len(ft.Params) {
+					c.err(e.P, "wrong number of arguments")
+				}
+				for i, arg := range e.Args {
+					got := c.expr(arg)
+					c.adapt(arg.At(), got, ft.Params[i])
+				}
+				e.Callee = &ast.Ident{P: e.P, Name: e.Func}
+				e.Func = ""
+				res := ft.Result
+				if res == nil {
+					res = tVoid
+				}
+				return c.put(e, res, nil)
+			}
+		}
 		c.err(e.P, fmt.Sprintf("undefined function %s", e.Func))
 	}
 	if len(e.Args) != len(sg.params) {
@@ -643,7 +1003,7 @@ func (c *checker) builtin(e *ast.Call) Typed {
 			c.note(e.Args[0], tInt, t.Const)
 			t.T = tInt
 		}
-		if !isInt(t.T) && !isI32(t.T) && !isBool(t.T) && !isStr(t.T) {
+		if !isNumeric(t.T) && !isBool(t.T) && !isStr(t.T) {
 			c.err(e.Args[0].At(), e.Func+" cannot print this type")
 		}
 		return c.put(e, tVoid, nil)
@@ -665,6 +1025,122 @@ func (c *checker) builtin(e *ast.Call) Typed {
 			c.err(e.Args[2].At(), "report checksum must be int")
 		}
 		return c.put(e, tVoid, nil)
+	case "free":
+		if len(e.Args) != 1 {
+			c.err(e.P, "free expects 1 argument")
+		}
+		t := c.expr(e.Args[0])
+		if !isSlice(t.T) && !isRaw(t.T) {
+			c.err(e.Args[0].At(), "free expects an array or rawptr")
+		}
+		return c.put(e, tVoid, nil)
+	case "fail":
+		c.wantArgs(e, tStr)
+		return c.put(e, tVoid, nil)
+	case "popcount", "clz", "ctz":
+		if len(e.Args) != 1 {
+			c.err(e.P, e.Func+" expects 1 argument")
+		}
+		t := c.expr(e.Args[0])
+		if !isIntegral(t.T) && !isUntyped(t.T) {
+			c.err(e.Args[0].At(), e.Func+" expects an integer")
+		}
+		return c.put(e, tInt, nil)
+	case "rotl", "rotr", "sat_add":
+		if len(e.Args) != 2 {
+			c.err(e.P, e.Func+" expects 2 arguments")
+		}
+		a := c.expr(e.Args[0])
+		b := c.expr(e.Args[1])
+		if !isIntegral(a.T) && !isUntyped(a.T) {
+			c.err(e.Args[0].At(), e.Func+" expects an integer")
+		}
+		c.adapt(e.Args[1].At(), b, a.T)
+		typ := a.T
+		if isUntyped(typ) {
+			typ = tInt
+		}
+		return c.put(e, typ, nil)
+	case "env":
+		c.wantArgs(e, tStr)
+		return c.put(e, tStr, nil)
+	case "str_concat", "cstr":
+		if e.Func == "cstr" {
+			c.wantArgs(e, tStr)
+			return c.put(e, tRaw, nil)
+		}
+		c.wantArgs(e, tStr, tStr)
+		return c.put(e, tStr, nil)
+	case "vec4i32":
+		if len(e.Args) != 4 {
+			c.err(e.P, "vec4i32 expects 4 arguments")
+		}
+		for _, a := range e.Args {
+			got := c.expr(a)
+			c.adapt(a.At(), got, tI32)
+		}
+		return c.put(e, tVec4, nil)
+	case "lane":
+		if len(e.Args) != 2 {
+			c.err(e.P, "lane expects 2 arguments")
+		}
+		v := c.expr(e.Args[0])
+		if _, ok := v.T.(Basic); !ok || v.T.String() != "vec4i32" {
+			c.err(e.Args[0].At(), "lane expects vec4i32")
+		}
+		idx := c.expr(e.Args[1])
+		c.adapt(e.Args[1].At(), idx, tInt)
+		return c.put(e, tI32, nil)
+	case "map_new":
+		if len(e.Args) != 0 {
+			c.err(e.P, "map_new expects no arguments")
+		}
+		return c.put(e, tRaw, nil)
+	case "map_set":
+		c.wantArgs(e, tRaw, tStr, tInt)
+		return c.put(e, tVoid, nil)
+	case "map_get":
+		c.wantArgs(e, tRaw, tStr)
+		return c.put(e, tInt, nil)
+	case "map_has":
+		c.wantArgs(e, tRaw, tStr)
+		return c.put(e, tBool, nil)
+	case "thread_spawn":
+		if len(e.Args) != 1 {
+			c.err(e.P, "thread_spawn expects a fn() -> void")
+		}
+		ft := c.expr(e.Args[0])
+		sig, ok := ft.T.(FuncT)
+		if !ok || len(sig.Params) != 0 || !isVoid(sig.Result) {
+			c.err(e.Args[0].At(), "thread_spawn expects fn() -> void")
+		}
+		return c.put(e, tInt, nil)
+	case "thread_join":
+		c.wantArgs(e, tInt)
+		return c.put(e, tVoid, nil)
+	case "chan_new":
+		if len(e.Args) != 0 {
+			c.err(e.P, "chan_new expects no arguments")
+		}
+		return c.put(e, tInt, nil)
+	case "chan_send":
+		c.wantArgs(e, tInt, tInt)
+		return c.put(e, tVoid, nil)
+	case "chan_recv":
+		c.wantArgs(e, tInt)
+		return c.put(e, tInt, nil)
+	case "alloc_raw":
+		c.wantArgs(e, tInt)
+		return c.put(e, tRaw, nil)
+	case "free_raw":
+		c.wantArgs(e, tRaw)
+		return c.put(e, tVoid, nil)
+	case "store_u8":
+		c.wantArgs(e, tRaw, tU8)
+		return c.put(e, tVoid, nil)
+	case "load_u8":
+		c.wantArgs(e, tRaw)
+		return c.put(e, tU8, nil)
 	default:
 		c.err(e.P, "unknown builtin")
 		return Typed{}
@@ -707,16 +1183,16 @@ func (c *checker) adapt(p ast.Pos, got Typed, want Type) Type {
 
 func (c *checker) adaptOK(got Typed, want Type) (Type, bool) {
 	if isUntyped(got.T) {
-		if isInt(want) {
-			return want, true
-		}
-		if isI32(want) {
-			if got.Const != nil && (*got.Const < -2147483648 || *got.Const > 2147483647) {
+		if isIntegral(want) {
+			if got.Const != nil && !fits(*got.Const, want) {
 				return nil, false
 			}
 			return want, true
 		}
 		return nil, false
+	}
+	if isUntypedFloat(got.T) && isFloat(want) {
+		return want, true
 	}
 	if same(got.T, want) {
 		return want, true
@@ -753,6 +1229,31 @@ func same(a, b Type) bool {
 	case Struct:
 		bs, ok := b.(Struct)
 		return ok && a.Name == bs.Name
+	case Tuple:
+		bt, ok := b.(Tuple)
+		if !ok || len(a.Elems) != len(bt.Elems) {
+			return false
+		}
+		for i := range a.Elems {
+			if !same(a.Elems[i], bt.Elems[i]) {
+				return false
+			}
+		}
+		return true
+	case FuncT:
+		bf, ok := b.(FuncT)
+		if !ok || len(a.Params) != len(bf.Params) || !same(a.Result, bf.Result) {
+			return false
+		}
+		for i := range a.Params {
+			if !same(a.Params[i], bf.Params[i]) {
+				return false
+			}
+		}
+		return true
+	case BasicEnum:
+		be, ok := b.(BasicEnum)
+		return ok && a.Name == be.Name
 	default:
 		return false
 	}
@@ -764,20 +1265,247 @@ func isI32(t Type) bool     { b, ok := t.(Basic); return ok && b.K == kindI32 }
 func isBool(t Type) bool    { b, ok := t.(Basic); return ok && b.K == kindBool }
 func isStr(t Type) bool     { b, ok := t.(Basic); return ok && b.K == kindStr }
 func isVoid(t Type) bool    { b, ok := t.(Basic); return ok && b.K == kindVoid }
-func isNumeric(t Type) bool { return isInt(t) || isI32(t) || isUntyped(t) }
+func isNumeric(t Type) bool { return isIntegral(t) || isFloat(t) || isUntyped(t) || isUntypedFloat(t) }
 func isSlice(t Type) bool   { _, ok := t.(Slice); return ok }
+
+func isIntegral(t Type) bool {
+	b, ok := t.(Basic)
+	if !ok {
+		return false
+	}
+	switch b.K {
+	case kindInt, kindI8, kindI16, kindI32, kindU8, kindU16, kindU32, kindU64:
+		return true
+	default:
+		return false
+	}
+}
+
+func isFloat(t Type) bool {
+	b, ok := t.(Basic)
+	return ok && (b.K == kindF32 || b.K == kindF64)
+}
+
+func isUntypedFloat(t Type) bool {
+	b, ok := t.(Basic)
+	return ok && b.K == kindUntypedFloat
+}
+
+func isRaw(t Type) bool { b, ok := t.(Basic); return ok && b.K == kindRaw }
+
+func fits(v int64, t Type) bool {
+	b, ok := t.(Basic)
+	if !ok {
+		return false
+	}
+	switch b.K {
+	case kindInt:
+		return true
+	case kindI8:
+		return v >= -128 && v <= 127
+	case kindI16:
+		return v >= -32768 && v <= 32767
+	case kindI32:
+		return v >= -2147483648 && v <= 2147483647
+	case kindU8:
+		return v >= 0 && v <= 255
+	case kindU16:
+		return v >= 0 && v <= 65535
+	case kindU32:
+		return v >= 0 && v <= 4294967295
+	case kindU64:
+		return v >= 0
+	default:
+		return false
+	}
+}
 
 func canCast(from, to Type) bool {
 	if same(from, to) {
 		return true
 	}
-	return (isInt(from) && isI32(to)) || (isI32(from) && isInt(to)) || (isUntyped(from) && (isInt(to) || isI32(to)))
+	if (isIntegral(from) || isUntyped(from)) && isIntegral(to) {
+		return true
+	}
+	if (isFloat(from) || isUntypedFloat(from)) && (isFloat(to) || isIntegral(to)) {
+		return true
+	}
+	if isIntegral(from) && isFloat(to) {
+		return true
+	}
+	if (isIntegral(from) || isRaw(from)) && (isIntegral(to) || isRaw(to)) {
+		return true
+	}
+	return false
 }
 
 var builtins = map[string]bool{
 	"len": true, "clock_ns": true, "args": true, "read_file": true,
 	"split_lines": true, "parse_int": true, "keep": true, "println": true,
-	"print": true, "report": true,
+	"print": true, "report": true, "free": true, "fail": true,
+	"popcount": true, "clz": true, "ctz": true, "rotl": true, "rotr": true,
+	"sat_add": true, "env": true, "str_concat": true, "cstr": true,
+	"vec4i32": true, "lane": true,
+	"map_new": true, "map_set": true, "map_get": true, "map_has": true,
+	"thread_spawn": true, "thread_join": true,
+	"chan_new": true, "chan_send": true, "chan_recv": true,
+	"alloc_raw": true, "free_raw": true, "store_u8": true, "load_u8": true,
+}
+
+func (c *checker) checkMatch(s *ast.MatchStmt) {
+	tv := c.expr(s.Scrut)
+	en, ok := tv.T.(BasicEnum)
+	if !ok {
+		c.err(s.Scrut.At(), "match expects an enum")
+	}
+	info := c.enums[en.Name]
+	seen := map[string]bool{}
+	wildcard := false
+	for _, arm := range s.Arms {
+		if arm.Variant == "_" {
+			wildcard = true
+		} else {
+			var found *variantInfo
+			for i := range info.variants {
+				if info.variants[i].name == arm.Variant {
+					found = &info.variants[i]
+					break
+				}
+			}
+			if found == nil {
+				c.err(s.P, fmt.Sprintf("enum %s has no variant %s", en.Name, arm.Variant))
+			}
+			if seen[arm.Variant] {
+				c.err(s.P, "duplicate match arm "+arm.Variant)
+			}
+			seen[arm.Variant] = true
+			c.push()
+			if arm.Bind != "" {
+				if found.unit {
+					c.err(s.P, arm.Variant+" carries no value")
+				}
+				c.define(s.P, arm.Bind, found.payload, false)
+			}
+			c.checkBlock(arm.Body)
+			c.pop()
+			continue
+		}
+		c.checkBlock(arm.Body)
+	}
+	if !wildcard {
+		for _, v := range info.variants {
+			if !seen[v.name] {
+				c.err(s.P, fmt.Sprintf("match on %s missing variant %s", en.Name, v.name))
+			}
+		}
+	}
+}
+
+func (c *checker) construct(e *ast.Call, v *variantInfo) Typed {
+	if v.unit {
+		if len(e.Args) != 0 {
+			c.err(e.P, v.name+" takes no value")
+		}
+	} else {
+		if len(e.Args) != 1 {
+			c.err(e.P, v.name+" takes one value")
+		}
+		got := c.expr(e.Args[0])
+		c.adapt(e.Args[0].At(), got, v.payload)
+	}
+	return c.put(e, BasicEnum{Name: v.enum}, nil)
+}
+
+func (c *checker) instantiate(e *ast.Call) Typed {
+	tmpl, ok := c.generic[e.Func]
+	if !ok {
+		c.err(e.P, fmt.Sprintf("%s is not a generic function", e.Func))
+	}
+	if len(e.TypeArgs) != len(tmpl.TypeParams) {
+		c.err(e.P, "wrong number of type arguments")
+	}
+	var types []Type
+	var parts []string
+	for _, ta := range e.TypeArgs {
+		t := c.resolve(ta)
+		types = append(types, t)
+		parts = append(parts, strings.ReplaceAll(t.String(), " ", ""))
+	}
+	name := e.Func + "__" + strings.Join(parts, "_")
+	if _, exists := c.funcs[name]; !exists {
+		clone := cloneFunc(tmpl)
+		clone.Name = name
+		clone.TypeParams = nil
+		sub := map[string]ast.TypeExpr{}
+		for i, p := range tmpl.TypeParams {
+			sub[p] = e.TypeArgs[i]
+		}
+		substFunc(clone, sub)
+		c.file.Funcs = append(c.file.Funcs, clone)
+		c.collectFunc(clone)
+		c.checkFunc(clone)
+		c.escape(clone)
+	}
+	sg := c.funcs[name]
+	// The call's function name must be the instance for codegen.
+	e.Func = name
+	e.TypeArgs = nil
+	if len(e.Args) != len(sg.params) {
+		c.err(e.P, fmt.Sprintf("%s expects %d arguments", name, len(sg.params)))
+	}
+	for i, arg := range e.Args {
+		got := c.expr(arg)
+		c.adapt(arg.At(), got, sg.params[i])
+	}
+	return c.put(e, sg.result, nil)
+}
+
+func (c *checker) checkLambda(e *ast.Lambda) Typed {
+	var params []Type
+	for _, p := range e.Params {
+		params = append(params, c.resolve(p.Type))
+	}
+	var res Type = tVoid
+	if e.Result != nil {
+		res = c.resolve(e.Result)
+	}
+	fn := &ast.FuncDecl{
+		P: e.P, Name: fmt.Sprintf("lambda_%d_%d", e.P.Line, e.P.Col),
+		Params: e.Params, Result: e.Result, Body: e.Body,
+	}
+	c.file.Funcs = append(c.file.Funcs, fn)
+	c.collectFunc(fn)
+	// Reject captures: body idents must be params or globals already in scope.
+	c.checkFunc(fn)
+	return c.put(e, FuncT{Params: params, Result: res}, nil)
+}
+
+func (c *checker) checkMethod(e *ast.MethodCall) Typed {
+	recv := c.expr(e.Recv)
+	var typeName string
+	switch t := recv.T.(type) {
+	case Struct:
+		typeName = t.Name
+	case BasicEnum:
+		typeName = t.Name
+	default:
+		c.err(e.P, "methods are on named structs and enums")
+	}
+	ms := c.methods[typeName]
+	sg := ms[e.Name]
+	if sg == nil {
+		c.err(e.P, fmt.Sprintf("%s has no method %s", typeName, e.Name))
+	}
+	if len(e.Args) != len(sg.params)-1 {
+		c.err(e.P, "wrong number of arguments")
+	}
+	for i, arg := range e.Args {
+		got := c.expr(arg)
+		c.adapt(arg.At(), got, sg.params[i+1])
+	}
+	// Remember the mangled name for codegen via the method call's Name field: Type_method.
+	e.Name = typeName + "_" + e.Name
+	return c.put(e, sg.result, nil)
 }
 
 // escape marks non-escaping array literals as stack allocations.

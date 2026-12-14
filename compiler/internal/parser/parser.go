@@ -71,19 +71,79 @@ func (p *parser) parseFile() *ast.File {
 	f := &ast.File{}
 	for p.peek().Kind != lexer.EOF {
 		switch p.peek().Kind {
+		case lexer.Import:
+			f.Imports = append(f.Imports, p.parseImport())
+		case lexer.Const:
+			f.Consts = append(f.Consts, p.parseConst())
 		case lexer.Struct:
 			f.Structs = append(f.Structs, p.parseStruct())
-		case lexer.Fn:
+		case lexer.Enum:
+			f.Enums = append(f.Enums, p.parseEnum())
+		case lexer.Fn, lexer.Extern:
 			f.Funcs = append(f.Funcs, p.parseFunc())
 		default:
-			p.fail(p.peek(), "expected fn or struct")
+			p.fail(p.peek(), "expected fn, struct, enum, const, import, or extern")
 		}
 	}
 	return f
 }
 
+func (p *parser) parseImport() *ast.ImportDecl {
+	kw := p.want(lexer.Import)
+	s := p.want(lexer.String)
+	p.want(lexer.Semi)
+	return &ast.ImportDecl{P: pos(kw), Path: s.Lit}
+}
+
+func (p *parser) parseConst() *ast.ConstDecl {
+	kw := p.want(lexer.Const)
+	name := p.want(lexer.Ident)
+	p.want(lexer.Colon)
+	ty := p.parseType()
+	p.want(lexer.Assign)
+	v := p.parseExpr()
+	p.want(lexer.Semi)
+	return &ast.ConstDecl{P: pos(kw), Name: name.Lit, Type: ty, Value: v}
+}
+
+func (p *parser) parseEnum() *ast.EnumDecl {
+	kw := p.want(lexer.Enum)
+	name := p.want(lexer.Ident)
+	p.want(lexer.LBrace)
+	var vars []ast.Variant
+	for p.peek().Kind != lexer.RBrace && p.peek().Kind != lexer.EOF {
+		id := p.want(lexer.Ident)
+		v := ast.Variant{P: pos(id), Name: id.Lit}
+		if p.peek().Kind == lexer.LParen {
+			p.bump()
+			v.Type = p.parseType()
+			p.want(lexer.RParen)
+		}
+		if p.peek().Kind == lexer.Comma {
+			p.bump()
+		}
+		vars = append(vars, v)
+	}
+	p.want(lexer.RBrace)
+	return &ast.EnumDecl{P: pos(kw), Name: name.Lit, Variants: vars}
+}
+
 func (p *parser) parseStruct() *ast.StructDecl {
 	kw := p.want(lexer.Struct)
+	packed := false
+	align := 0
+	for p.peek().Kind == lexer.Packed || (p.peek().Kind == lexer.Ident && p.peek().Lit == "align") {
+		if p.peek().Kind == lexer.Packed {
+			p.bump()
+			packed = true
+			continue
+		}
+		p.bump()
+		p.want(lexer.LParen)
+		n := p.want(lexer.Int)
+		p.want(lexer.RParen)
+		align = int(n.Val)
+	}
 	name := p.want(lexer.Ident)
 	p.want(lexer.LBrace)
 	var fields []ast.Field
@@ -91,16 +151,56 @@ func (p *parser) parseStruct() *ast.StructDecl {
 		id := p.want(lexer.Ident)
 		p.want(lexer.Colon)
 		ty := p.parseType()
+		bits := 0
+		if p.peek().Kind == lexer.Colon {
+			p.bump()
+			b := p.want(lexer.Int)
+			bits = int(b.Val)
+		}
 		p.want(lexer.Semi)
-		fields = append(fields, ast.Field{P: ast.Pos{Line: id.Line, Col: id.Col}, Name: id.Lit, Type: ty})
+		fields = append(fields, ast.Field{P: ast.Pos{Line: id.Line, Col: id.Col}, Name: id.Lit, Type: ty, Bits: bits})
 	}
 	p.want(lexer.RBrace)
-	return &ast.StructDecl{P: pos(kw), Name: name.Lit, Fields: fields}
+	return &ast.StructDecl{P: pos(kw), Packed: packed, Align: align, Name: name.Lit, Fields: fields}
 }
 
 func (p *parser) parseFunc() *ast.FuncDecl {
-	kw := p.want(lexer.Fn)
-	name := p.want(lexer.Ident)
+	ext := false
+	var kw lexer.Token
+	if p.peek().Kind == lexer.Extern {
+		ext = true
+		kw = p.bump()
+		p.want(lexer.Fn)
+	} else {
+		kw = p.want(lexer.Fn)
+	}
+	var recv *ast.Param
+	var name lexer.Token
+	if p.peek().Kind == lexer.LParen {
+		p.bump()
+		rn := p.want(lexer.Ident)
+		p.want(lexer.Colon)
+		rt := p.parseType()
+		p.want(lexer.RParen)
+		recv = &ast.Param{P: pos(rn), Name: rn.Lit, Type: rt}
+		name = p.want(lexer.Ident)
+	} else {
+		name = p.want(lexer.Ident)
+	}
+	var tparams []string
+	if p.peek().Kind == lexer.Lt {
+		p.bump()
+		for {
+			id := p.want(lexer.Ident)
+			tparams = append(tparams, id.Lit)
+			if p.peek().Kind == lexer.Comma {
+				p.bump()
+				continue
+			}
+			break
+		}
+		p.want(lexer.Gt)
+	}
 	p.want(lexer.LParen)
 	var params []ast.Param
 	if p.peek().Kind != lexer.RParen {
@@ -122,12 +222,25 @@ func (p *parser) parseFunc() *ast.FuncDecl {
 		p.bump()
 		result = p.parseType()
 	}
+	if ext {
+		p.want(lexer.Semi)
+		return &ast.FuncDecl{P: pos(kw), Name: name.Lit, TypeParams: tparams, Receiver: recv, Params: params, Result: result, Extern: true}
+	}
 	body := p.parseBlock()
-	return &ast.FuncDecl{P: pos(kw), Name: name.Lit, Params: params, Result: result, Body: body}
+	return &ast.FuncDecl{P: pos(kw), Name: name.Lit, TypeParams: tparams, Receiver: recv, Params: params, Result: result, Body: body}
 }
 
 func (p *parser) parseType() ast.TypeExpr {
 	t := p.peek()
+	if t.Kind == lexer.Fn {
+		return p.parseFuncType()
+	}
+	if t.Kind == lexer.LParen {
+		// Tuple type (int, i32) — distinguished from a parenthesized type by a comma.
+		if p.i+2 < len(p.toks) && p.looksLikeTupleType() {
+			return p.parseTupleType()
+		}
+	}
 	if t.Kind == lexer.LBrack {
 		p.bump()
 		elem := p.parseType()
@@ -136,6 +249,76 @@ func (p *parser) parseType() ast.TypeExpr {
 	}
 	id := p.want(lexer.Ident)
 	return &ast.NamedType{P: pos(id), Name: id.Lit}
+}
+
+func (p *parser) parseFuncType() ast.TypeExpr {
+	kw := p.want(lexer.Fn)
+	p.want(lexer.LParen)
+	var params []ast.TypeExpr
+	if p.peek().Kind != lexer.RParen {
+		for {
+			params = append(params, p.parseType())
+			if p.peek().Kind == lexer.Comma {
+				p.bump()
+				continue
+			}
+			break
+		}
+	}
+	p.want(lexer.RParen)
+	var result ast.TypeExpr
+	if p.peek().Kind == lexer.Arrow {
+		p.bump()
+		result = p.parseType()
+	}
+	return &ast.FuncTypeExpr{P: pos(kw), Params: params, Result: result}
+}
+
+func (p *parser) looksLikeTupleType() bool {
+	// Called when peek is '('. Scan for a comma before the matching ')' at depth 1.
+	depth := 0
+	for i := p.i; i < len(p.toks); i++ {
+		switch p.toks[i].Kind {
+		case lexer.LParen, lexer.LBrack, lexer.LBrace:
+			depth++
+		case lexer.RParen, lexer.RBrack, lexer.RBrace:
+			depth--
+			if depth == 0 {
+				return false
+			}
+		case lexer.Comma:
+			if depth == 1 {
+				return true
+			}
+		case lexer.EOF:
+			return false
+		}
+	}
+	return false
+}
+
+func (p *parser) parseTupleType() ast.TypeExpr {
+	// Represented as a named type "tuple" is wrong. Use a struct-like slice of types
+	// stored as a FuncTypeExpr with no arrow meaning a tuple. Callers check Params and a nil Result
+	// only when the keyword wasn't fn. Use a dedicated encoding: NamedType is insufficient.
+	// We encode tuples as FuncTypeExpr with P set and Result nil AND Params set, but function
+	// types also have Result nil for void. Distinguish by a leading dummy?
+	// Better: the first "param" is fine and we set a sentinel via the keyword position Col = -1.
+	kw := p.want(lexer.LParen)
+	var params []ast.TypeExpr
+	for {
+		params = append(params, p.parseType())
+		if p.peek().Kind == lexer.Comma {
+			p.bump()
+			if p.peek().Kind == lexer.RParen {
+				break
+			}
+			continue
+		}
+		break
+	}
+	p.want(lexer.RParen)
+	return &ast.FuncTypeExpr{P: ast.Pos{Line: kw.Line, Col: -kw.Col}, Params: params}
 }
 
 func (p *parser) parseBlock() *ast.Block {
@@ -162,6 +345,10 @@ func (p *parser) parseStmt() ast.Stmt {
 		return p.parseFor()
 	case lexer.Return:
 		return p.parseReturn()
+	case lexer.Defer:
+		return p.parseDefer()
+	case lexer.Match:
+		return p.parseMatch()
 	default:
 		e := p.parseExpr()
 		if p.peek().Kind == lexer.Assign {
@@ -235,6 +422,45 @@ func (p *parser) parseFor() ast.Stmt {
 	return &ast.ForStmt{P: pos(kw), Name: name.Lit, Lo: lo, Hi: hi, Body: body}
 }
 
+func (p *parser) parseDefer() ast.Stmt {
+	kw := p.want(lexer.Defer)
+	body := p.parseStmt()
+	return &ast.DeferStmt{P: pos(kw), Body: body}
+}
+
+func (p *parser) parseMatch() ast.Stmt {
+	kw := p.want(lexer.Match)
+	scrut := p.parseExpr()
+	p.want(lexer.LBrace)
+	var arms []ast.MatchArm
+	for p.peek().Kind != lexer.RBrace && p.peek().Kind != lexer.EOF {
+		var variant, bind string
+		if p.peek().Kind == lexer.Ident && p.peek().Lit == "_" {
+			p.bump()
+			variant = "_"
+		} else {
+			id := p.want(lexer.Ident)
+			variant = id.Lit
+			if p.peek().Kind == lexer.LParen {
+				p.bump()
+				b := p.want(lexer.Ident)
+				bind = b.Lit
+				p.want(lexer.RParen)
+			}
+		}
+		p.want(lexer.Arrow) // `=>` is not a token. We use `->`?
+		// The design uses `=>`. Lexer doesn't have fat arrow. Accept `->` as the arm arrow
+		// so we don't steal `=`. Document arms as `Variant -> { ... }`.
+		body := p.parseBlock()
+		if p.peek().Kind == lexer.Comma {
+			p.bump()
+		}
+		arms = append(arms, ast.MatchArm{Variant: variant, Bind: bind, Body: body})
+	}
+	p.want(lexer.RBrace)
+	return &ast.MatchStmt{P: pos(kw), Scrut: scrut, Arms: arms}
+}
+
 func (p *parser) parseReturn() ast.Stmt {
 	kw := p.want(lexer.Return)
 	if p.peek().Kind == lexer.Semi {
@@ -294,6 +520,16 @@ func infix(k lexer.Kind) (string, int, bool) {
 		return "/", 6, true
 	case lexer.Percent:
 		return "%", 6, true
+	case lexer.Shl:
+		return "<<", 6, true
+	case lexer.Shr:
+		return ">>", 6, true
+	case lexer.Amp:
+		return "&", 5, true
+	case lexer.Caret:
+		return "^", 5, true
+	case lexer.Pipe:
+		return "|", 5, true
 	case lexer.As:
 		return "as", 7, true
 	default:
@@ -303,11 +539,14 @@ func infix(k lexer.Kind) (string, int, bool) {
 
 func (p *parser) parseUnary() ast.Expr {
 	t := p.peek()
-	if t.Kind == lexer.Not || t.Kind == lexer.Minus {
+	if t.Kind == lexer.Not || t.Kind == lexer.Minus || t.Kind == lexer.Tilde {
 		p.bump()
 		op := "!"
-		if t.Kind == lexer.Minus {
+		switch t.Kind {
+		case lexer.Minus:
 			op = "-"
+		case lexer.Tilde:
+			op = "~"
 		}
 		x := p.parseUnary()
 		return &ast.Unary{P: pos(t), Op: op, X: x}
@@ -322,31 +561,54 @@ func (p *parser) parsePostfix() ast.Expr {
 		case lexer.LBrack:
 			br := p.bump()
 			idx := p.parseExpr()
+			if p.peek().Kind == lexer.DotDot {
+				p.bump()
+				lo := p.parseExpr()
+				p.want(lexer.RBrack)
+				e = &ast.BitSlice{P: pos(br), X: e, Hi: idx, Lo: lo}
+				continue
+			}
 			p.want(lexer.RBrack)
 			e = &ast.Index{P: pos(br), X: e, I: idx}
-		case lexer.LParen:
+		case lexer.ColonColon:
 			id, ok := e.(*ast.Ident)
 			if !ok {
-				p.fail(p.peek(), "only named functions can be called")
+				p.fail(p.peek(), "type arguments follow a function name")
 			}
 			p.bump()
-			var args []ast.Expr
-			if p.peek().Kind != lexer.RParen {
-				for {
-					args = append(args, p.parseExpr())
-					if p.peek().Kind == lexer.Comma {
-						p.bump()
-						continue
-					}
-					break
+			p.want(lexer.Lt)
+			var targs []ast.TypeExpr
+			for {
+				targs = append(targs, p.parseType())
+				if p.peek().Kind == lexer.Comma {
+					p.bump()
+					continue
 				}
+				break
 			}
-			p.want(lexer.RParen)
-			e = &ast.Call{P: id.P, Func: id.Name, Args: args}
+			p.want(lexer.Gt)
+			args := p.parseCallArgs()
+			e = &ast.Call{P: id.P, Func: id.Name, TypeArgs: targs, Args: args}
+		case lexer.LParen:
+			args := p.parseCallArgs()
+			if id, ok := e.(*ast.Ident); ok {
+				e = &ast.Call{P: id.P, Func: id.Name, Args: args}
+			} else if f, ok := e.(*ast.FieldExpr); ok {
+				e = &ast.MethodCall{P: f.P, Recv: f.X, Name: f.Name, Args: args}
+			} else {
+				e = &ast.Call{P: e.At(), Callee: e, Args: args}
+			}
 		case lexer.Dot:
 			p.bump()
-			name := p.want(lexer.Ident)
-			e = &ast.FieldExpr{P: e.At(), X: e, Name: name.Lit}
+			var name string
+			if p.peek().Kind == lexer.Int {
+				n := p.bump()
+				name = n.Lit
+			} else {
+				id := p.want(lexer.Ident)
+				name = id.Lit
+			}
+			e = &ast.FieldExpr{P: e.At(), X: e, Name: name}
 		default:
 			return e
 		}
@@ -365,6 +627,14 @@ func (p *parser) parsePrimary() ast.Expr {
 	case lexer.Int:
 		p.bump()
 		return &ast.IntLit{P: pos(t), Val: t.Val}
+	case lexer.Float:
+		p.bump()
+		return &ast.FloatLit{P: pos(t), Val: t.FVal}
+	case lexer.Char:
+		p.bump()
+		return &ast.CharLit{P: pos(t), Val: byte(t.Val)}
+	case lexer.Fn:
+		return p.parseLambda()
 	case lexer.String:
 		p.bump()
 		return &ast.StrLit{P: pos(t), Val: t.Lit}
@@ -376,9 +646,25 @@ func (p *parser) parsePrimary() ast.Expr {
 		return &ast.BoolLit{P: pos(t), Val: false}
 	case lexer.LParen:
 		p.bump()
-		e := p.parseExpr()
+		if p.peek().Kind == lexer.RParen {
+			p.bump()
+			return &ast.TupleLit{P: pos(t)}
+		}
+		first := p.parseExpr()
+		if p.peek().Kind == lexer.Comma {
+			elems := []ast.Expr{first}
+			for p.peek().Kind == lexer.Comma {
+				p.bump()
+				if p.peek().Kind == lexer.RParen {
+					break
+				}
+				elems = append(elems, p.parseExpr())
+			}
+			p.want(lexer.RParen)
+			return &ast.TupleLit{P: pos(t), Elems: elems}
+		}
 		p.want(lexer.RParen)
-		return e
+		return first
 	case lexer.Make:
 		return p.parseMake()
 	default:
@@ -425,6 +711,50 @@ func (p *parser) parseStructLit(name lexer.Token) ast.Expr {
 	}
 	p.want(lexer.RBrace)
 	return &ast.StructLit{P: pos(name), Name: name.Lit, Fields: fields}
+}
+
+func (p *parser) parseCallArgs() []ast.Expr {
+	p.want(lexer.LParen)
+	var args []ast.Expr
+	if p.peek().Kind != lexer.RParen {
+		for {
+			args = append(args, p.parseExpr())
+			if p.peek().Kind == lexer.Comma {
+				p.bump()
+				continue
+			}
+			break
+		}
+	}
+	p.want(lexer.RParen)
+	return args
+}
+
+func (p *parser) parseLambda() ast.Expr {
+	kw := p.want(lexer.Fn)
+	p.want(lexer.LParen)
+	var params []ast.Param
+	if p.peek().Kind != lexer.RParen {
+		for {
+			id := p.want(lexer.Ident)
+			p.want(lexer.Colon)
+			ty := p.parseType()
+			params = append(params, ast.Param{P: pos(id), Name: id.Lit, Type: ty})
+			if p.peek().Kind == lexer.Comma {
+				p.bump()
+				continue
+			}
+			break
+		}
+	}
+	p.want(lexer.RParen)
+	var result ast.TypeExpr
+	if p.peek().Kind == lexer.Arrow {
+		p.bump()
+		result = p.parseType()
+	}
+	body := p.parseBlock()
+	return &ast.Lambda{P: pos(kw), Params: params, Result: result, Body: body}
 }
 
 func (p *parser) parseMake() ast.Expr {
