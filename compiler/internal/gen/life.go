@@ -11,6 +11,10 @@ import (
 // The verb table is the stable ABI in include/ftl_substrate.h. The weak
 // dispatch returns status 1 (absent) until ftl-substrate defines the symbol.
 const lifePrelude = `
+#ifdef FTL_SUBSTRATE
+#include "fsa.h"
+extern void fsa_apply_op(FsaSoup *s, uint32_t ci, const FsaVerbOp *op, int32_t scale);
+#endif
 typedef struct { uint8_t *ptr; int64_t len; } FtlGenome;
 typedef struct { int64_t status; int64_t result; } FtlSubResult;
 
@@ -153,53 +157,229 @@ static FtlGenome ftl_crossover(FtlGenome a, FtlGenome b, int64_t point) {
     return g;
 }
 
-static int64_t ftl_energy_left = INT64_MAX;
+#ifdef FTL_SUBSTRATE
+static FsaLedger ftl_led;
+static int ftl_led_on;
 static void ftl_energy_charge(int64_t n) {
+    if (!ftl_led_on) ftl_region_fail("ledger closed");
     if (n < 0) ftl_region_fail("negative energy");
-    if (ftl_energy_left < n) ftl_region_fail("energy exhausted");
-    ftl_energy_left -= n;
+    /* ATP (pool 4) to heat (pool 9). A bare integer decrement is not this path. */
+    if (fsa_ledger_move(&ftl_led, FSA_E_ATP, FSA_E_HEAT, n) != 0)
+        ftl_region_fail("energy ledger rejected the charge");
 }
 static void ftl_energy_limit(int64_t n) {
     if (n < 0) ftl_region_fail("negative energy");
     if (ftl_cap_is_open && n > ftl_cap_ceiling_v) ftl_region_fail("capability denied: cannot widen");
-    ftl_energy_left = n;
+    double p[FSA_E_NPOOLS];
+    for (int i = 0; i < FSA_E_NPOOLS; i++) p[i] = 0;
+    p[FSA_E_ATP] = (double)n;
+    fsa_ledger_init(&ftl_led, p);
+    ftl_led_on = 1;
 }
-static int64_t ftl_energy_read(void) { return ftl_energy_left; }
-
+static int64_t ftl_energy_read(void) {
+    if (!ftl_led_on) return 0;
+    return (int64_t)fsa_comp_total(ftl_led.pool[FSA_E_ATP]);
+}
+static int64_t ftl_ledger_pool(int64_t i) {
+    if (!ftl_led_on || i < 0 || i >= FSA_E_NPOOLS) return 0;
+    return (int64_t)fsa_comp_total(ftl_led.pool[i]);
+}
+static int64_t ftl_ledger_ok(void) {
+    if (!ftl_led_on) return 0;
+    return fsa_ledger_ok(&ftl_led);
+}
+static FsaWorld ftl_world;
+static int ftl_world_ready;
+static void ftl_world_init(int64_t seed) {
+    fsa_world_init(&ftl_world, (uint32_t)seed);
+    ftl_world_ready = 1;
+}
+static void ftl_world_ticks(int64_t n) {
+    if (!ftl_world_ready) ftl_region_fail("world");
+    for (int64_t i = 0; i < n; i++) fsa_world_tick(&ftl_world);
+}
+static char ftl_hashhex[65];
+static FtlStr ftl_world_hash(void) {
+    if (!ftl_world_ready) ftl_region_fail("world");
+    uint8_t h[32];
+    fsa_world_hash(&ftl_world, h);
+    for (int i = 0; i < 32; i++) sprintf(ftl_hashhex + i * 2, "%02x", h[i]);
+    ftl_hashhex[64] = 0;
+    return (FtlStr){ftl_hashhex, 64};
+}
+static int64_t ftl_milestone(int64_t id) {
+    FsaWorld w;
+    uint8_t h1[32], h2[32];
+    switch (id) {
+    case 1: {
+        fsa_world_init(&w, 7);
+        uint64_t a0 = fsa_alloc_count;
+        for (int i = 0; i < 200; i++) fsa_world_tick(&w);
+        return fsa_alloc_count == a0 && fsa_ledger_ok(&w.led);
+    }
+    case 2: {
+        uint32_t a, b, c;
+        a = fsa_philox_u32(9, FSA_DOM_WORLD, 1, 0, 1, FSA_PUR_DRAW, 0);
+        b = fsa_philox_u32(9, FSA_DOM_ENTITY, 1, 2, 1, FSA_PUR_DRAW, 5);
+        c = fsa_philox_u32(9, FSA_DOM_WORLD, 1, 0, 1, FSA_PUR_DRAW, 0);
+        return a != b && a == c;
+    }
+    case 3: {
+        fsa_world_init(&w, 7);
+        if (fsa_seed_retire(&w, 5001) != 0) return 0;
+        return !fsa_seed_allowed(&w, 5001) && fsa_seed_allowed(&w, 150);
+    }
+    case 4: {
+        fsa_world_init(&w, 7);
+        for (int i = 0; i < 200; i++) fsa_world_tick(&w);
+        return fsa_ledger_ok(&w.led) && fsa_ledger_drift(&w.led) < 1e-12;
+    }
+    case 5: {
+        fsa_world_init(&w, 7);
+        for (int i = 0; i < 10; i++) fsa_world_tick(&w);
+        return w.gear_fires[0] == 10 && w.gear_fires[1] == 1 && w.gear_fires[4] == 0;
+    }
+    case 6: {
+        fsa_world_init(&w, 7);
+        for (int i = 0; i < 40; i++) fsa_world_tick(&w);
+        fsa_world_hash(&w, h1);
+        w.ui_open = 1;
+        w.ui_frames += 9;
+        fsa_world_hash(&w, h2);
+        if (memcmp(h1, h2, 32) != 0) return 0;
+        uint8_t snap[16384];
+        int sn = fsa_world_snapshot(&w, snap, 16384);
+        if (sn <= 0) return 0;
+        FsaWorld b;
+        fsa_world_fork(&w, &b);
+        if (fsa_world_restore(&b, snap, sn) != 0) return 0;
+        for (int i = 0; i < 30; i++) { fsa_world_tick(&w); fsa_world_tick(&b); }
+        fsa_world_hash(&w, h1);
+        fsa_world_hash(&b, h2);
+        return memcmp(h1, h2, 32) == 0;
+    }
+    case 7: {
+        int ok10 = 0, ok11 = 0, bytes = fsa_q_bytes(10, &ok10);
+        fsa_q_bytes(11, &ok11);
+        return ok10 && !ok11 && bytes == 16 * 1024;
+    }
+    case 8: {
+        fsa_world_init(&w, 7);
+        int f1 = w.c[0].fmt1, f2 = w.c[0].fmt2;
+        return f1 >= 0 && f1 <= 2 && f2 >= 0 && f2 <= 2;
+    }
+    case 9:
+        return fsa_audit_cosmetic(0) == 1 && fsa_audit_cosmetic(1) == 0;
+    case 10: {
+        int shuf[2] = {1, 0}, ident[2] = {0, 1};
+        return fsa_audit_leaky(1.0, -2e-11) == 1 && fsa_audit_leaky(1.0, 0) == 0
+            && fsa_audit_oracle_source("FOOD_X") == 1 && fsa_audit_oracle_source("ok") == 0
+            && fsa_audit_frozen(1, 1, 0) == 1 && fsa_audit_shuffled(shuf, 2) == 1
+            && fsa_audit_shuffled(ident, 2) == 0;
+    }
+    case 11: {
+        fsa_world_init(&w, 7);
+        int t0 = w.c[0].T;
+        for (int i = 0; i < 20; i++) fsa_world_tick(&w);
+        return w.c[0].T > t0 && w.c[0].A >= 0 && w.c[0].pV >= 0 && fsa_ledger_ok(&w.led);
+    }
+    case 12: {
+        int v = fsa_mm_int(10, 5, 5);
+        return v > 0 && v <= 10 && fsa_mm_int(10, 5, 0) == 0;
+    }
+    case 13: {
+        int intact = 0, lesion = 0;
+        fsa_fasting_demo(&intact, &lesion);
+        return intact * 10 >= lesion * 16 && intact > lesion;
+    }
+    case 14: {
+        double me = 1, oe = 0;
+        if (fsa_antithetic_demo(&me, &oe) != 0) return 0;
+        return me < 0.01 && me < oe;
+    }
+    case 15:
+        return fsa_ttc_forage(4, 6, 10) == 1 && fsa_ttc_forage(9, 8, 10) == 0;
+    default:
+        return 0;
+    }
+}
+static FsaFeral ftl_feral;
+static int ftl_feral_on;
 static int64_t ftl_entropy(void) {
-    uint32_t x = 0;
-#if defined(_WIN32)
-    HMODULE lib = LoadLibraryA("bcrypt.dll");
-    if (!lib) ftl_region_fail("entropy source unavailable");
-    typedef long (*gen_fn)(void *, unsigned char *, unsigned long, unsigned long);
-    gen_fn gen = (gen_fn)GetProcAddress(lib, "BCryptGenRandom");
-    if (!gen || gen(0, (unsigned char *)&x, 4, 0x00000002u) != 0) ftl_region_fail("entropy source unavailable");
-    FreeLibrary(lib);
-#else
-    FILE *f = fopen("/dev/urandom", "rb");
-    if (!f || fread(&x, 1, 4, f) != 4) ftl_region_fail("entropy source unavailable");
-    if (f) fclose(f);
-#endif
-    FILE *j = fopen("ftl-entropy.journal", "ab");
-    if (!j) ftl_region_fail("entropy journal unavailable");
-    fprintf(j, "%08x\n", x);
-    fclose(j);
-    return (int64_t)x;
+    if (!ftl_feral_on) {
+        fsa_feral_init(&ftl_feral, 0xffffffffu);
+        ftl_feral_on = 1;
+    }
+    uint8_t out[4];
+    if (fsa_feral_draw(&ftl_feral, out, 4, 1) != 0) ftl_region_fail("entropy source unavailable");
+    if (fsa_feral_save(&ftl_feral, "ftl-entropy.journal") != 0) ftl_region_fail("entropy journal unavailable");
+    return (int64_t)((uint32_t)out[0] | ((uint32_t)out[1] << 8) | ((uint32_t)out[2] << 16) | ((uint32_t)out[3] << 24));
 }
-
-__attribute__((weak))
-int64_t ftl_substrate_dispatch(int32_t verb, int32_t argc,
-                               int64_t a0, int64_t a1, int64_t a2, int64_t a3,
-                               int64_t *result) {
+static FsaSoup ftl_soup;
+static int ftl_soup_on;
+static int64_t ftl_substrate_dispatch(int32_t verb, int32_t argc,
+                                      int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                                      int64_t *result) {
+    (void)argc;
+    if (verb < 0 || verb >= FSA_VERB_NCORE) return 2;
+    if (!ftl_soup_on) {
+        FsaSoupCfg cfg;
+        memset(&cfg, 0, sizeof cfg);
+        cfg.seed = 1;
+        cfg.n = 1;
+        cfg.selection = 1;
+        cfg.atp = 1000;
+        cfg.tissue = 100;
+        cfg.stores = 100;
+        cfg.patch = 1000;
+        if (fsa_soup_init(&ftl_soup, &cfg) != 0) return 1;
+        ftl_soup_on = 1;
+    }
+    FsaVerbOp op;
+    uint16_t w = fsa_verb_pack(verb, 1, (int)(a1 & 7), (int)(a2 & 7));
+    fsa_verb_decode(w, &op);
+    op.amount = (int32_t)a0;
+    op.identity = (a0 == 0);
+    op.axis[0] = 65536; /* 1.0 in Q16.16 along x */
+    fsa_apply_op(&ftl_soup, 0, &op, 65536);
+    if (result) {
+        if (ftl_soup.c[0].nparts > 0) *result = ftl_soup.c[0].parts[0].x;
+        else *result = ftl_soup.c[0].atp;
+    }
+    return 0;
+}
+#else
+static int64_t ftl_energy_left_v = 0;
+static int ftl_led_on = 0;
+static void ftl_energy_charge(int64_t n) {
+    (void)n;
+    ftl_region_fail("scalar energy shortcut");
+}
+static void ftl_energy_limit(int64_t n) {
+    (void)n;
+    ftl_region_fail("scalar energy shortcut");
+}
+static int64_t ftl_energy_read(void) { return ftl_led_on ? ftl_energy_left_v : 0; }
+static int64_t ftl_ledger_pool(int64_t i) { (void)i; return 0; }
+static int64_t ftl_ledger_ok(void) { return 0; }
+static void ftl_world_init(int64_t seed) { (void)seed; ftl_region_fail("substrate link missing"); }
+static void ftl_world_ticks(int64_t n) { (void)n; ftl_region_fail("substrate link missing"); }
+static FtlStr ftl_world_hash(void) { ftl_region_fail("substrate link missing"); return (FtlStr){0, 0}; }
+static int64_t ftl_milestone(int64_t id) { (void)id; return 0; }
+static int64_t ftl_entropy(void) { ftl_region_fail("substrate link missing"); return 0; }
+static int64_t ftl_substrate_dispatch(int32_t verb, int32_t argc,
+                                      int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                                      int64_t *result) {
     (void)verb; (void)argc; (void)a0; (void)a1; (void)a2; (void)a3;
     if (result) *result = 0;
-    return 1; /* absent */
+    return 1;
 }
+#endif
 static FtlSubResult ftl_substrate_call(int64_t verb, int64_t a0, int64_t a1, int64_t a2, int64_t a3) {
     FtlSubResult r;
     r.result = 0;
     r.status = ftl_substrate_dispatch((int32_t)verb, 4, a0, a1, a2, a3, &r.result);
-	return r;
+    return r;
 }
 `
 

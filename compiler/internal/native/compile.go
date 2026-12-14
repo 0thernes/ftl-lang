@@ -36,6 +36,17 @@ func Compile(f *ast.File, info *check.Info) ([]byte, error) {
 	for name, off := range c.dataLab {
 		p.labels[name] = dataAt + off
 	}
+	if c.needLife {
+		at := len(p.b)
+		blob, syms, err := lifeBlob(0x400080 + uint64(at))
+		if err != nil {
+			return nil, err
+		}
+		p.b = append(p.b, blob...)
+		for name, off := range syms {
+			p.labels[name] = at + off
+		}
+	}
 	if err := p.patch(0x400080); err != nil {
 		return nil, err
 	}
@@ -81,19 +92,24 @@ func CompilePE(f *ast.File, info *check.Info) ([]byte, error) {
 }
 
 type comp struct {
-	f        *ast.File
-	info     *check.Info
-	p        *buf
-	fn       *ast.FuncDecl
-	slot     map[string]int
-	nslot    int
-	tempBase int
-	temp     int
-	frame    int
-	lab      int
-	data     []byte
-	dataLab  map[string]int
-	win      bool
+	f         *ast.File
+	info      *check.Info
+	p         *buf
+	fn        *ast.FuncDecl
+	slot      map[string]int
+	nslot     int
+	tempBase  int
+	temp      int
+	frame     int
+	lab       int
+	data      []byte
+	dataLab   map[string]int
+	win       bool
+	prefix    string
+	inlineRet string
+	pinReg    [2]int
+	pinName   [2]string
+	needLife  bool
 }
 
 func (c *comp) fresh() string {
@@ -109,13 +125,26 @@ func (c *comp) intern(s string) string {
 	return name
 }
 
-func (c *comp) disp(name string) int { return -16 * (c.slot[name] + 1) }
+func (c *comp) qual(name string) string {
+	if c.prefix == "" {
+		return name
+	}
+	return c.prefix + "/" + name
+}
+
+func (c *comp) disp(name string) int {
+	id, ok := c.slot[c.qual(name)]
+	if !ok {
+		id = c.slot[name]
+	}
+	return -16 * (id + 1)
+}
 
 func (c *comp) isPairType(t check.Type) bool {
 	if t == nil {
 		return false
 	}
-	if t.String() == "str" {
+	if t.String() == "str" || t.String() == "genome" {
 		return true
 	}
 	_, ok := t.(check.Slice)
@@ -282,6 +311,7 @@ func (c *comp) emitFunc(fn *ast.FuncDecl) error {
 		c.alloc(p.Name)
 	}
 	c.collectSlots(fn.Body)
+	c.preinline(fn.Body)
 	c.tempBase = c.nslot
 	c.nslot += 64
 	c.temp = 0
@@ -324,6 +354,7 @@ func (c *comp) emitFunc(fn *ast.FuncDecl) error {
 }
 
 func (c *comp) alloc(name string) {
+	name = c.qual(name)
 	if _, ok := c.slot[name]; ok {
 		return
 	}
@@ -394,7 +425,7 @@ func (c *comp) emitStmt(s ast.Stmt) {
 			c.p.movRegRbp(rcx, c.disp(idx))
 			c.p.movRegRbp(rdx, c.disp(val))
 			c.p.movRegReg(rax, r10)
-			c.p.movIdxRax()
+			c.p.movIdxScale(c.elemOf(ix.X))
 			return
 		}
 	case *ast.ExprStmt:
@@ -404,6 +435,10 @@ func (c *comp) emitStmt(s ast.Stmt) {
 			c.eval(s.Value)
 		} else {
 			c.p.xorRR(rax, rax)
+		}
+		if c.inlineRet != "" {
+			c.p.jmp(c.inlineRet)
+			return
 		}
 		c.p.addRsp(c.frame)
 		c.p.popRbp()
@@ -432,7 +467,27 @@ func (c *comp) emitStmt(s ast.Stmt) {
 		c.p.jmp(top)
 		c.p.label(end)
 	case *ast.ForStmt:
+		slot := -1
+		reg := 0
+		for i := range c.pinName {
+			if c.pinName[i] == "" {
+				slot = i
+				if i == 0 {
+					reg = r12
+				} else {
+					reg = r13
+				}
+				break
+			}
+		}
+		if slot >= 0 {
+			c.p.pushR(reg)
+			c.pinReg[slot] = reg
+		}
 		c.eval(s.Lo)
+		if slot >= 0 {
+			c.pinName[slot] = c.qual(s.Name)
+		}
 		c.store(s.Name, false)
 		top := c.fresh()
 		end := c.fresh()
@@ -444,17 +499,21 @@ func (c *comp) emitStmt(s ast.Stmt) {
 		c.p.jcc(0x8d, end) // jge if i >= hi
 		c.emitBlock(s.Body)
 		c.load(s.Name, false)
-		c.p.movRegImm(rcx, 1)
-		c.p.addRR(rax, rcx)
+		c.p.addRaxImm8(1)
 		c.store(s.Name, false)
 		c.p.jmp(top)
 		c.p.label(end)
+		if slot >= 0 {
+			c.pinName[slot] = ""
+			c.pinReg[slot] = 0
+			c.p.popR(reg)
+		}
 	}
 }
 
 func (c *comp) allocTemp() string {
 	name := fmt.Sprintf("__ntmp%d_%d", c.tempBase, c.temp)
-	c.slot[name] = c.tempBase + c.temp
+	c.slot[c.qual(name)] = c.tempBase + c.temp
 	c.temp++
 	if c.temp > 64 {
 		panic("native: too many temporaries")
@@ -463,6 +522,13 @@ func (c *comp) allocTemp() string {
 }
 
 func (c *comp) store(name string, pair bool) {
+	if !pair {
+		for i, n := range c.pinName {
+			if n == c.qual(name) && c.pinReg[i] != 0 {
+				c.p.movRegReg(c.pinReg[i], rax)
+			}
+		}
+	}
 	c.p.movRbpReg(c.disp(name), rax)
 	if pair {
 		c.p.movRbpReg(c.disp(name)+8, rdx)
@@ -470,6 +536,14 @@ func (c *comp) store(name string, pair bool) {
 }
 
 func (c *comp) load(name string, pair bool) {
+	if !pair {
+		for i, n := range c.pinName {
+			if n == c.qual(name) && c.pinReg[i] != 0 {
+				c.p.movRegReg(rax, c.pinReg[i])
+				return
+			}
+		}
+	}
 	c.p.movRegRbp(rax, c.disp(name))
 	if pair {
 		c.p.movRegRbp(rdx, c.disp(name)+8)
@@ -515,6 +589,18 @@ func (c *comp) eval(e ast.Expr) {
 		c.evalCall(e)
 	case *ast.Cast:
 		c.eval(e.X)
+		to, from := c.exprTy(e), c.exprTy(e.X)
+		if to == "posit16" {
+			c.needLife = true
+			c.p.movRegReg(rdi, rax)
+			c.p.call("rt_posit_from_i64")
+		} else if from == "posit16" {
+			c.needLife = true
+			c.p.movRegReg(rdi, rax)
+			c.p.call("rt_posit_as_i64")
+		} else if from == "trit" {
+			c.p.movsxRaxAl()
+		}
 	case *ast.Index:
 		c.evalIndex(e)
 	case *ast.MakeExpr:
@@ -522,9 +608,7 @@ func (c *comp) eval(e ast.Expr) {
 		c.p.movRegReg(rdi, rax)
 		elem := 8
 		if tv, ok := c.info.Exprs[e]; ok {
-			if sl, ok := tv.T.(check.Slice); ok && sl.Elem.String() == "str" {
-				elem = 16
-			}
+			elem = c.elemSize(tv.T)
 		}
 		c.p.movRegImm(rsi, int64(elem))
 		c.p.call("rt_alloc")
@@ -550,12 +634,7 @@ func (c *comp) evalIndex(e *ast.Index) {
 		c.p.movzxRaxByte()
 		return
 	}
-	elem := 8
-	if tv, ok := c.info.Exprs[e.X]; ok {
-		if sl, ok := tv.T.(check.Slice); ok && sl.Elem.String() == "str" {
-			elem = 16
-		}
-	}
+	elem := c.elemOf(e.X)
 	if elem == 16 {
 		// {ptr, len} pairs are 16 bytes. Index is in rcx, base was in r10.
 		c.p.shlRegImm(rcx, 4)
@@ -565,10 +644,96 @@ func (c *comp) evalIndex(e *ast.Index) {
 		return
 	}
 	_ = r11
-	c.p.movRaxIdx()
+	c.p.movRaxIdxScale(elem)
+}
+
+func (c *comp) exprTy(e ast.Expr) string {
+	if c.info == nil || e == nil {
+		return ""
+	}
+	tv, ok := c.info.Exprs[e]
+	if !ok || tv.T == nil {
+		return ""
+	}
+	return tv.T.String()
+}
+
+func (c *comp) callBin(e *ast.Binary, sym string, narrow bool) {
+	c.needLife = true
+	c.eval(e.L)
+	tmp := c.allocTemp()
+	c.store(tmp, false)
+	c.eval(e.R)
+	c.p.movRegReg(rsi, rax)
+	c.load(tmp, false)
+	c.p.movRegReg(rdi, rax)
+	c.p.call(sym)
+	if narrow {
+		c.p.movsxRaxAl()
+	}
 }
 
 func (c *comp) evalBinary(e *ast.Binary) {
+	switch c.exprTy(e) {
+	case "trit":
+		switch e.Op {
+		case "+":
+			c.callBin(e, "rt_trit_add", true)
+		case "-":
+			c.callBin(e, "rt_trit_sub", true)
+		case "*":
+			c.callBin(e, "rt_trit_mul", true)
+		default:
+			c.callBin(e, "rt_trit_add", true)
+		}
+		return
+	case "posit16":
+		switch e.Op {
+		case "+":
+			c.callBin(e, "rt_posit_add", false)
+		default:
+			c.callBin(e, "rt_posit_add", false)
+		}
+		return
+	}
+	if lit, ok := e.R.(*ast.IntLit); ok && lit.Val >= -128 && lit.Val <= 127 {
+		c.eval(e.L)
+		switch e.Op {
+		case "+":
+			if lit.Val != 0 {
+				c.p.addRaxImm8(int(lit.Val))
+			}
+			return
+		case "-":
+			if lit.Val != 0 {
+				c.p.subRaxImm8(int(lit.Val))
+			}
+			return
+		case "==", "!=", "<", "<=", ">", ">=":
+			c.p.cmpRaxImm(int32(lit.Val))
+			c.setcc(e.Op)
+			return
+		}
+	}
+	if id, ok := e.R.(*ast.Ident); ok && !c.isPairExpr(e.R) {
+		c.eval(e.L)
+		c.p.movRegRbp(rcx, c.disp(id.Name))
+		switch e.Op {
+		case "+":
+			c.p.addRR(rax, rcx)
+			return
+		case "-":
+			c.p.subRR(rax, rcx)
+			return
+		case "*":
+			c.p.imulRR(rax, rcx)
+			return
+		case "==", "!=", "<", "<=", ">", ">=":
+			c.p.cmpRR(rax, rcx)
+			c.setcc(e.Op)
+			return
+		}
+	}
 	c.eval(e.L)
 	tmp := c.allocTemp()
 	c.p.movRbpReg(c.disp(tmp), rax)
@@ -649,6 +814,208 @@ func (c *comp) setcc(op string) {
 	c.p.label(end)
 }
 
+func (c *comp) elemSize(t check.Type) int {
+	sl, ok := t.(check.Slice)
+	if !ok {
+		return 8
+	}
+	switch sl.Elem.String() {
+	case "i32", "u32":
+		return 4
+	case "str":
+		return 16
+	default:
+		return 8
+	}
+}
+
+func (c *comp) elemOf(e ast.Expr) int {
+	tv, ok := c.info.Exprs[e]
+	if !ok {
+		return 8
+	}
+	return c.elemSize(tv.T)
+}
+
+func (c *comp) lookupFn(name string) *ast.FuncDecl {
+	for i := range c.f.Funcs {
+		fn := c.f.Funcs[i]
+		if fn.Name == name && fn.Body != nil && !fn.Extern {
+			return fn
+		}
+	}
+	return nil
+}
+
+func callsIn(b *ast.Block) bool {
+	var yes bool
+	var walkE func(ast.Expr)
+	var walkS func(ast.Stmt)
+	walkE = func(e ast.Expr) {
+		if e == nil || yes {
+			return
+		}
+		switch e := e.(type) {
+		case *ast.Call:
+			yes = true
+		case *ast.Unary:
+			walkE(e.X)
+		case *ast.Binary:
+			walkE(e.L)
+			walkE(e.R)
+		case *ast.Index:
+			walkE(e.X)
+			walkE(e.I)
+		case *ast.Cast:
+			walkE(e.X)
+		case *ast.MakeExpr:
+			walkE(e.Len)
+		}
+	}
+	walkS = func(s ast.Stmt) {
+		if s == nil || yes {
+			return
+		}
+		switch s := s.(type) {
+		case *ast.Block:
+			for _, st := range s.Stmts {
+				walkS(st)
+			}
+		case *ast.LetStmt:
+			walkE(s.Value)
+		case *ast.AssignStmt:
+			walkE(s.Target)
+			walkE(s.Value)
+		case *ast.IfStmt:
+			walkE(s.Cond)
+			walkS(s.Then)
+			walkS(s.Else)
+		case *ast.WhileStmt:
+			walkE(s.Cond)
+			walkS(s.Body)
+		case *ast.ForStmt:
+			walkE(s.Lo)
+			walkE(s.Hi)
+			walkS(s.Body)
+		case *ast.ReturnStmt:
+			walkE(s.Value)
+		case *ast.ExprStmt:
+			walkE(s.X)
+		}
+	}
+	walkS(b)
+	return yes
+}
+
+func (c *comp) canInline(fn *ast.FuncDecl) bool {
+	if fn == nil || fn.Body == nil || fn == c.fn || fn.Receiver != nil || len(fn.TypeParams) > 0 {
+		return false
+	}
+	if len(fn.Body.Stmts) > 16 || callsIn(fn.Body) {
+		return false
+	}
+	return true
+}
+
+func (c *comp) preinline(b *ast.Block) {
+	if b == nil {
+		return
+	}
+	var walkE func(ast.Expr)
+	var walkS func(ast.Stmt)
+	walkE = func(e ast.Expr) {
+		if e == nil {
+			return
+		}
+		switch e := e.(type) {
+		case *ast.Call:
+			if e.Callee == nil {
+				if fn := c.lookupFn(e.Func); c.canInline(fn) {
+					old := c.prefix
+					c.prefix = fmt.Sprintf("i%d_%d", e.P.Line, e.P.Col)
+					for _, p := range fn.Params {
+						c.alloc(p.Name)
+					}
+					c.collectSlots(fn.Body)
+					c.prefix = old
+				}
+			}
+			for _, a := range e.Args {
+				walkE(a)
+			}
+		case *ast.Unary:
+			walkE(e.X)
+		case *ast.Binary:
+			walkE(e.L)
+			walkE(e.R)
+		case *ast.Index:
+			walkE(e.X)
+			walkE(e.I)
+		case *ast.Cast:
+			walkE(e.X)
+		case *ast.MakeExpr:
+			walkE(e.Len)
+		}
+	}
+	walkS = func(s ast.Stmt) {
+		if s == nil {
+			return
+		}
+		switch s := s.(type) {
+		case *ast.Block:
+			for _, st := range s.Stmts {
+				walkS(st)
+			}
+		case *ast.LetStmt:
+			walkE(s.Value)
+		case *ast.AssignStmt:
+			walkE(s.Target)
+			walkE(s.Value)
+		case *ast.IfStmt:
+			walkE(s.Cond)
+			walkS(s.Then)
+			walkS(s.Else)
+		case *ast.WhileStmt:
+			walkE(s.Cond)
+			walkS(s.Body)
+		case *ast.ForStmt:
+			walkE(s.Lo)
+			walkE(s.Hi)
+			walkS(s.Body)
+		case *ast.ReturnStmt:
+			walkE(s.Value)
+		case *ast.ExprStmt:
+			walkE(s.X)
+		}
+	}
+	walkS(b)
+}
+
+func (c *comp) tryInline(e *ast.Call) bool {
+	fn := c.lookupFn(e.Func)
+	if !c.canInline(fn) || len(e.Args) != len(fn.Params) {
+		return false
+	}
+	pfx := fmt.Sprintf("i%d_%d", e.P.Line, e.P.Col)
+	for i, a := range e.Args {
+		c.eval(a)
+		old := c.prefix
+		c.prefix = pfx
+		c.store(fn.Params[i].Name, false)
+		c.prefix = old
+	}
+	end := c.fresh()
+	oldP := c.prefix
+	oldR := c.inlineRet
+	c.prefix = pfx
+	c.inlineRet = end
+	c.emitBlock(fn.Body)
+	c.prefix = oldP
+	c.inlineRet = oldR
+	c.p.label(end)
+	return true
+}
+
 func (c *comp) evalCall(e *ast.Call) {
 	if e.Callee != nil {
 		c.eval(e.Callee)
@@ -716,6 +1083,92 @@ func (c *comp) evalCall(e *ast.Call) {
 	case "clock_ns":
 		c.p.call("rt_clock")
 		return
+	case "philox":
+		c.needLife = true
+		var slots []string
+		for _, a := range e.Args {
+			c.eval(a)
+			s := c.allocTemp()
+			c.store(s, false)
+			slots = append(slots, s)
+		}
+		if len(slots) != 7 {
+			return
+		}
+		c.load(slots[6], false)
+		c.p.shlRaxImm(32)
+		c.p.movRegReg(rcx, rax)
+		c.load(slots[5], false)
+		c.p.orRR(rax, rcx)
+		packed := c.allocTemp()
+		c.store(packed, false)
+		regs := []int{rdi, rsi, rdx, rcx, r8, r9}
+		for i := 0; i < 5; i++ {
+			c.load(slots[i], false)
+			c.p.movRegReg(regs[i], rax)
+		}
+		c.load(packed, false)
+		c.p.movRegReg(r9, rax)
+		c.p.call("rt_philox")
+		return
+	case "genome":
+		c.needLife = true
+		c.eval(e.Args[0])
+		c.p.movRegReg(rdi, rax)
+		c.p.movRegReg(rsi, rdx)
+		c.p.call("rt_genome")
+		return
+	case "genome_bit":
+		c.needLife = true
+		c.eval(e.Args[0])
+		gp := c.allocTemp()
+		c.store(gp, true)
+		c.eval(e.Args[1])
+		ix := c.allocTemp()
+		c.store(ix, false)
+		c.load(gp, true)
+		c.p.movRegReg(rdi, rax)
+		c.p.movRegReg(rsi, rdx)
+		c.load(ix, false)
+		c.p.movRegReg(rdx, rax)
+		c.p.call("rt_genome_bit")
+		return
+	case "mutate":
+		c.needLife = true
+		c.eval(e.Args[0])
+		g := c.allocTemp()
+		c.store(g, true)
+		c.eval(e.Args[1])
+		ix := c.allocTemp()
+		c.store(ix, false)
+		c.load(g, true)
+		c.p.movRegReg(rdi, rax)
+		c.p.movRegReg(rsi, rdx)
+		c.load(ix, false)
+		c.p.movRegReg(rdx, rax)
+		c.p.call("rt_mutate")
+		return
+	case "crossover":
+		c.needLife = true
+		c.eval(e.Args[0])
+		a := c.allocTemp()
+		c.store(a, true)
+		c.eval(e.Args[1])
+		b := c.allocTemp()
+		c.store(b, true)
+		c.eval(e.Args[2])
+		pt := c.allocTemp()
+		c.store(pt, false)
+		c.load(a, true)
+		c.p.movRegReg(rdi, rax)
+		c.p.movRegReg(rsi, rdx)
+		c.load(b, true)
+		c.p.movRegReg(rcx, rdx)
+		c.p.movRegReg(rdx, rax)
+		c.load(pt, false)
+		c.p.movRegReg(r8, rax)
+		c.p.call("rt_crossover")
+		return
 	case "keep":
 		c.eval(e.Args[0])
 		return
@@ -724,6 +1177,9 @@ func (c *comp) evalCall(e *ast.Call) {
 		c.p.movRegReg(rax, rdx)
 		return
 	default:
+		if e.Callee == nil && c.tryInline(e) {
+			return
+		}
 		// User call. Evaluate args right to left into temps, then load regs.
 		type passed struct {
 			pair bool

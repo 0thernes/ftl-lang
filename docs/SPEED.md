@@ -23,7 +23,7 @@ Same window, same words file:
 | Rust `-C opt-level=3 -C lto=fat` | 63.214 | 1.408 | 1408 |
 | C `gcc -O3 -march=native` | 70.687 | 1.574 | 1574 |
 
-The native ELF now runs the full harness (`args`, `read_file`, `split_lines`, `parse_int`, `report`) and prints checksum 554324. One call took about 411 ms on this machine. That is the interpreter-free but unoptimized encoder, not the headline.
+The native ELF runs the full harness and prints checksum 554324. One call used to be about 411 ms. After inlining `min3`, constant folding of `+`, 4-byte `i32` lanes, and pinning two loop indexes, an 800 ms window on this VM was mean **296.093 ms** (3 runs), **6.591 ns/cell**, **6591 ps/cell**. gcc on the same program is about 42.4 ms. The rest of the gap is the encoder reloading array bases from the stack on every cell. That number is not the headline.
 
 ## int8 dot
 

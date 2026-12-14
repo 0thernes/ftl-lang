@@ -9,6 +9,7 @@ import (
 	"github.com/0thernes/ftl/internal/compile"
 	"github.com/0thernes/ftl/internal/gen"
 	"github.com/0thernes/ftl/internal/native"
+	"github.com/0thernes/ftl/internal/sublink"
 	"github.com/0thernes/ftl/internal/uop"
 )
 
@@ -18,7 +19,14 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
-	case "build", "run":
+	case "build", "run", "bench":
+		if os.Args[1] == "bench" {
+			if err := benchMSI(os.Args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "ftl: %s\n", err)
+				os.Exit(1)
+			}
+			return
+		}
 		if err := build(os.Args[1], os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "ftl: %s\n", err)
 			os.Exit(1)
@@ -221,6 +229,8 @@ func build(cmd string, args []string) error {
 		cflags = append([]string{}, splitFields(extra)...)
 		cflags = append(cflags, "-o", out, cpath, "-pthread", "-lm")
 	}
+	cflags = append(cflags, sublink.CFlags()...)
+	cflags = append(cflags, "-lm")
 	g := exec.Command(cc, cflags...)
 	g.Stdout = os.Stdout
 	g.Stderr = os.Stderr

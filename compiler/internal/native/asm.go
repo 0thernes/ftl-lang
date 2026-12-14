@@ -21,6 +21,8 @@ const (
 	r9  = 9
 	r10 = 10
 	r11 = 11
+	r12 = 12
+	r13 = 13
 )
 
 type reloc struct {
@@ -184,6 +186,48 @@ func (p *buf) idivR(reg int) { // idiv reg
 	p.u8(0xf8 | byte(reg&7))
 }
 
+func (p *buf) pushR(reg int) {
+	if reg >= 8 {
+		p.u8(0x41)
+	}
+	p.u8(0x50 | byte(reg&7))
+}
+
+func (p *buf) popR(reg int) {
+	if reg >= 8 {
+		p.u8(0x41)
+	}
+	p.u8(0x58 | byte(reg&7))
+}
+
+func (p *buf) addRegImm8(reg, v int) {
+	p.u8(rex(true, 0, reg))
+	p.u8(0x83)
+	p.u8(0xc0 | byte(reg&7))
+	p.u8(byte(int8(v)))
+}
+
+func (p *buf) movsxRaxAl() {
+	p.u8(0x48)
+	p.u8(0x0f)
+	p.u8(0xbe)
+	p.u8(0xc0)
+}
+
+func (p *buf) addRaxImm8(v int) {
+	p.u8(0x48)
+	p.u8(0x83)
+	p.u8(0xc0)
+	p.u8(byte(int8(v)))
+}
+
+func (p *buf) subRaxImm8(v int) {
+	p.u8(0x48)
+	p.u8(0x83)
+	p.u8(0xe8)
+	p.u8(byte(int8(v)))
+}
+
 func (p *buf) cmpRaxImm(v int32) {
 	p.u8(0x48)
 	p.u8(0x3d)
@@ -214,17 +258,42 @@ func (p *buf) callReg(reg int) {
 
 // load rax from [rax + rcx*8]
 func (p *buf) movRaxIdx() {
-	p.u8(0x48)
-	p.u8(0x8b)
-	p.u8(0x04)
-	p.u8(0xc8) // rax + rcx*8
+	p.movRaxIdxScale(8)
+}
+
+func (p *buf) movRaxIdxScale(scale int) {
+	switch scale {
+	case 4:
+		// movsxd rax, dword [rax+rcx*4]
+		p.u8(0x48)
+		p.u8(0x63)
+		p.u8(0x04)
+		p.u8(0x88)
+	default:
+		p.u8(0x48)
+		p.u8(0x8b)
+		p.u8(0x04)
+		p.u8(0xc8) // rax + rcx*8
+	}
 }
 
 func (p *buf) movIdxRax() { // mov [rax + rcx*8], rdx
-	p.u8(0x48)
-	p.u8(0x89)
-	p.u8(0x14)
-	p.u8(0xc8)
+	p.movIdxScale(8)
+}
+
+func (p *buf) movIdxScale(scale int) {
+	switch scale {
+	case 4:
+		// mov dword [rax+rcx*4], edx
+		p.u8(0x89)
+		p.u8(0x14)
+		p.u8(0x88)
+	default:
+		p.u8(0x48)
+		p.u8(0x89)
+		p.u8(0x14)
+		p.u8(0xc8)
+	}
 }
 
 func (p *buf) movzxRaxByte() { // movzx rax, byte [rax+rcx]

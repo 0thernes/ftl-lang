@@ -26,12 +26,18 @@ type Key struct {
 }
 
 // Draw is one Philox4x32-10 output word (the first of the block).
+// Packing is version 1, the same address as fsa_philox_u32: key is
+// (seed, ver ^ domain*0x9E3779B9 ^ purpose*0x85EBCA6B) and the counter is
+// (entity, organ, tick, idx). Ver 0 means version 1, which is what the
+// substrate hardcodes.
 func Draw(k Key) uint32 {
-	// Counter is (tick, idx, entity, organ^purpose). Key is (seed, ver^domain).
-	ctr := [4]uint32{k.Tick, k.Idx, k.Entity, k.Organ ^ (k.Purpose << 16)}
-	key0 := k.Seed
-	key1 := k.Ver ^ (k.Domain << 16)
-	out := philox4x32_10(key0, key1, ctr)
+	ver := k.Ver
+	if ver == 0 {
+		ver = 1
+	}
+	key1 := ver ^ (k.Domain * 0x9E3779B9) ^ (k.Purpose * 0x85EBCA6B)
+	ctr := [4]uint32{k.Entity, k.Organ, k.Tick, k.Idx}
+	out := philox4x32_10(k.Seed, key1, ctr)
 	return out[0]
 }
 

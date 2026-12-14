@@ -35,6 +35,30 @@ func prog(t *testing.T, src string) *Prog {
 	return p
 }
 
+func TestFoldShrinks(t *testing.T) {
+	src := `
+fn main() -> int {
+    var x = 3;
+    x = (x + 0) * 1;
+    x = x * 0 + 7;
+    return x;
+}
+`
+	FoldOn = false
+	raw := prog(t, src)
+	FoldOn = true
+	folded := prog(t, src)
+	rh, fh := Heavy(raw.Funcs[raw.Main].Code), Heavy(folded.Funcs[folded.Main].Code)
+	if fh >= rh {
+		t.Fatalf("heavy ops raw %d folded %d", rh, fh)
+	}
+	v, _, err := Eval(folded)
+	if err != nil || v != 7 {
+		t.Fatalf("v %d err %v heavy %d -> %d", v, err, rh, fh)
+	}
+	t.Logf("egraph fold heavy ops %d -> %d", rh, fh)
+}
+
 func TestInterpFib(t *testing.T) {
 	v, prints, err := Eval(prog(t, fib))
 	if err != nil {

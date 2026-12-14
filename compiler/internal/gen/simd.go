@@ -67,8 +67,79 @@ static int64_t ftl_dot_raw(const int8_t *a, const int8_t *b, int64_t n) {
     if (ftl_dot_isa() == 2) return ftl_dot_avx2(a, b, n);
     return ftl_dot_scalar(a, b, n);
 }
+/* AVX-VNNI vpdpbusd is unsigned*signed. Bias a by +128 and subtract 128*sum(b). */
+__attribute__((target("avx2,avxvnni")))
+static int64_t ftl_dot_vnni(const int8_t *a, const int8_t *b, int64_t n) {
+    int64_t i = 0, s = 0, sumb = 0;
+    __m256i acc = _mm256_setzero_si256();
+    int pending = 0;
+    for (; i + 32 <= n; i += 32) {
+        uint8_t au[32];
+        for (int k = 0; k < 32; k++) {
+            au[k] = (uint8_t)((int)a[i + k] + 128);
+            sumb += b[i + k];
+        }
+        __m256i va = _mm256_loadu_si256((const __m256i *)au);
+        __m256i vb = _mm256_loadu_si256((const __m256i *)(b + i));
+        acc = _mm256_dpbusd_avx_epi32(acc, va, vb);
+        pending++;
+        if (pending == 64) {
+            int32_t tmp[8];
+            _mm256_storeu_si256((__m256i *)tmp, acc);
+            for (int k = 0; k < 8; k++) s += tmp[k];
+            acc = _mm256_setzero_si256();
+            pending = 0;
+        }
+    }
+    if (pending) {
+        int32_t tmp[8];
+        _mm256_storeu_si256((__m256i *)tmp, acc);
+        for (int k = 0; k < 8; k++) s += tmp[k];
+    }
+    for (; i < n; i++) {
+        s += (int64_t)((int)a[i] + 128) * (int64_t)b[i];
+        sumb += b[i];
+    }
+    return s - 128 * sumb;
+}
+/* Ozaki-style exact dot: residues modulo coprime integers, then CRT.
+   Slower than AVX2. Used when the caller asks for isa 5. The result matches
+   the scalar sum while it stays inside the modulus product. */
+static int64_t ftl_dot_ozaki(const int8_t *a, const int8_t *b, int64_t n) {
+    static const int64_t M[8] = {251, 241, 239, 233, 229, 227, 223, 211};
+    int64_t res[8];
+    for (int i = 0; i < 8; i++) {
+        int64_t acc = 0, m = M[i];
+        for (int64_t k = 0; k < n; k++) {
+            int64_t ak = (int64_t)a[k] % m; if (ak < 0) ak += m;
+            int64_t bk = (int64_t)b[k] % m; if (bk < 0) bk += m;
+            acc = (acc + ak * bk) % m;
+        }
+        res[i] = acc;
+    }
+    __int128 P = 1;
+    for (int i = 0; i < 8; i++) P *= M[i];
+    __int128 x = 0;
+    for (int i = 0; i < 8; i++) {
+        __int128 Pi = P / M[i];
+        __int128 inv = 0, base = Pi % M[i], acc = 1;
+        int64_t e = M[i] - 2;
+        while (e) {
+            if (e & 1) acc = (acc * base) % M[i];
+            base = (base * base) % M[i];
+            e >>= 1;
+        }
+        inv = acc;
+        x += (__int128)res[i] * Pi * inv;
+    }
+    x %= P;
+    if (x > P / 2) x -= P;
+    return (int64_t)x;
+}
 static int64_t ftl_dot_raw_isa(const int8_t *a, const int8_t *b, int64_t n, int isa) {
     __builtin_cpu_init();
+    if (isa == 5) return ftl_dot_ozaki(a, b, n);
+    if (isa == 4 && __builtin_cpu_supports("avxvnni")) return ftl_dot_vnni(a, b, n);
     if (isa == 3 && __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw")) {
         return ftl_dot_avx512(a, b, n);
     }

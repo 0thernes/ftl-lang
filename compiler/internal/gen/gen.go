@@ -867,6 +867,18 @@ func (g *gen) call(e *ast.Call) string {
 		return fmt.Sprintf("ftl_energy_limit(%s)", g.expr(e.Args[0]))
 	case "energy_left":
 		return "ftl_energy_read()"
+	case "ledger_pool":
+		return fmt.Sprintf("ftl_ledger_pool(%s)", g.expr(e.Args[0]))
+	case "ledger_ok":
+		return "ftl_ledger_ok()"
+	case "world_init":
+		return fmt.Sprintf("ftl_world_init(%s)", g.expr(e.Args[0]))
+	case "world_ticks":
+		return fmt.Sprintf("ftl_world_ticks(%s)", g.expr(e.Args[0]))
+	case "world_hash":
+		return "ftl_world_hash()"
+	case "milestone":
+		return fmt.Sprintf("ftl_milestone(%s)", g.expr(e.Args[0]))
 	case "swap":
 		a := e.Args[0].(*ast.Ident).Name
 		b := e.Args[1].(*ast.Ident).Name

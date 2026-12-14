@@ -29,6 +29,9 @@ func Lower(f *ast.File, info *check.Info) (*Prog, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", fn.Name, err)
 		}
+		if FoldOn {
+			body = Fold(body)
+		}
 		p.Funcs[at] = Func{Name: fn.Name, NParam: nparam, NReg: nreg, Code: body}
 		if fn.Name == "main" {
 			p.Main = at

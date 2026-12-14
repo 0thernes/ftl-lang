@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/0thernes/ftl/internal/compile"
+	"github.com/0thernes/ftl/internal/gen"
 )
 
 func TestHello(t *testing.T) {
@@ -260,7 +261,7 @@ fn main() {
     println(s.0);
 }
 `)
-	want := "-1\n1\n2\n5\n1\n0\n1580244677\n1\n4\n2\n1\n"
+	want := "-1\n1\n2\n5\n1\n0\n1580244677\n1\n4\n2\n0\n"
 	if out != want {
 		t.Fatalf("got %q want %q", out, want)
 	}
@@ -333,6 +334,24 @@ fn main() {
 `)
 	if out != "32\n32\n" {
 		t.Fatalf("got %q", out)
+	}
+	out = buildAndRun(t, `
+fn main() {
+    var a: [i8] = make([i8], 40);
+    var b: [i8] = make([i8], 40);
+    for i in 0 .. 40 {
+        a[i] = (i - 20) as i8;
+        b[i] = (3 - i) as i8;
+    }
+    let s = dot_i8(a, b);
+    println(s);
+    println(dot_i8_isa(a, b, 4));
+    println(dot_i8_isa(a, b, 5));
+}
+`)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 || lines[0] != lines[1] || lines[0] != lines[2] {
+		t.Fatalf("avx2/vnni/ozaki diverged: %q", out)
 	}
 }
 
@@ -467,6 +486,184 @@ func TestVerbHeaderMatchesCore(t *testing.T) {
 	}
 	if strings.Contains(text, "FTL_VERB_NOP") || strings.Contains(text, "FTL_VERB_TURN") {
 		t.Fatal("header still has the stand-in verb names")
+	}
+}
+
+func TestScalarEnergyRejected(t *testing.T) {
+	_, _, err := compile.Front(`
+fn main() { energy_scalar(1); }
+`)
+	if err == nil || !strings.Contains(err.Error(), "scalar energy shortcut") {
+		t.Fatal(err)
+	}
+}
+
+func TestLedgerNotScalar(t *testing.T) {
+	file, info, err := compile.Front(`
+fn tick() -> int @energy(1) { return 1; }
+fn main() { energy_limit(5); tick(); println(ledger_pool(9)); println(ledger_ok()); }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := gen.Generate(file, info)
+	if !strings.Contains(out, "fsa_ledger_move") {
+		t.Fatal("charge does not move a ledger pool")
+	}
+	if strings.Contains(out, "ftl_energy_left -=") {
+		t.Fatal("scalar energy counter is still in the runtime")
+	}
+	got := buildAndRun(t, `
+fn tick() -> int @energy(1) { return 1; }
+fn main() {
+    energy_limit(5);
+    tick();
+    tick();
+    println(ledger_pool(4));
+    println(ledger_pool(9));
+    println(ledger_ok());
+}
+`)
+	if got != "3\n2\n1\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestMilestonesMatchSubstrate(t *testing.T) {
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc")
+	}
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "examples", "milestones.ftl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := buildAndRun(t, string(b))
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 16 {
+		t.Fatalf("lines %d\n%s", len(lines), out)
+	}
+	for i := 0; i < 15; i++ {
+		if lines[i] != "1" {
+			t.Fatalf("M%03d = %s\n%s", i+1, lines[i], out)
+		}
+	}
+	hash := lines[15]
+	ref := substrateHash(t, root)
+	if hash != ref {
+		t.Fatalf("ftl %s substrate %s", hash, ref)
+	}
+}
+
+func substrateHash(t *testing.T, root string) string {
+	t.Helper()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "h.c")
+	body := `#include "fsa.h"
+#include <stdio.h>
+int main(void) {
+    FsaWorld w;
+    fsa_world_init(&w, 7);
+    for (int i = 0; i < 200; i++) fsa_world_tick(&w);
+    uint8_t h[32];
+    fsa_world_hash(&w, h);
+    for (int i = 0; i < 32; i++) printf("%02x", h[i]);
+    printf("\n");
+    return 0;
+}
+`
+	if err := os.WriteFile(src, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "h")
+	sub := "/tmp/ftl-substrate"
+	cmd := exec.Command("gcc", "-O2", "-I"+filepath.Join(sub, "include"), "-o", bin, src,
+		filepath.Join(sub, "build", "libfsa.a"), "-lm", "-lpthread")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ref: %v\n%s", err, out)
+	}
+	out, err := exec.Command(bin).CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestEntropyJournal(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "p.ftl")
+	if err := os.WriteFile(src, []byte("fn main() { println(entropy()); }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "p")
+	cmd := exec.Command("go", "run", "./cmd/ftl", "build", "-o", bin, src)
+	cmd.Dir = filepath.Join("..", "..")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build %v\n%s", err, out)
+	}
+	run := exec.Command(bin)
+	run.Dir = dir
+	if out, err := run.CombinedOutput(); err != nil {
+		t.Fatalf("run %v\n%s", err, out)
+	}
+	chk := filepath.Join(dir, "c.c")
+	body := `#include "fsa.h"
+#include <stdio.h>
+#include <string.h>
+int main(int argc, char **argv) {
+    FsaFeral f;
+    memset(&f, 0, sizeof f);
+    if (fsa_feral_load(&f, argv[1]) != 0) return 2;
+    if (fsa_feral_check(&f) != 0) return 3;
+    printf("ok\n");
+    return 0;
+}
+`
+	if err := os.WriteFile(chk, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cbin := filepath.Join(dir, "c")
+	sub := "/tmp/ftl-substrate"
+	cc := exec.Command("gcc", "-O2", "-I"+filepath.Join(sub, "include"), "-o", cbin, chk,
+		filepath.Join(sub, "build", "libfsa.a"), "-lm")
+	if out, err := cc.CombinedOutput(); err != nil {
+		t.Fatalf("cc %v\n%s", err, out)
+	}
+	out, err := exec.Command(cbin, filepath.Join(dir, "ftl-entropy.journal")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("check %v\n%s", err, out)
+	}
+	if strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("journal %q", out)
+	}
+}
+
+func TestNativeLife(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("native ELF")
+	}
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ file, want string }{
+		{"trit_forager.ftl", "2\n"},
+		{"genome_mutate.ftl", "14\n"},
+	} {
+		dir := t.TempDir()
+		bin := filepath.Join(dir, "p")
+		cmd := exec.Command("go", "run", "./cmd/ftl", "build", "--backend=native", "-o", bin, filepath.Join(root, "examples", c.file))
+		cmd.Dir = filepath.Join(root, "compiler")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s %v\n%s", c.file, err, out)
+		}
+		out, err := exec.Command(bin).CombinedOutput()
+		if err != nil || string(out) != c.want {
+			t.Fatalf("%s got %q err %v", c.file, out, err)
+		}
 	}
 }
 

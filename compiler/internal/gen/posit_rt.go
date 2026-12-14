@@ -3,6 +3,9 @@ package gen
 // positPrelude is Posit<16,1> arithmetic: decode to an exact dyadic, operate,
 // re-encode round-to-nearest ties-to-even. Adapted from 0thernes/ftl-substrate
 // src/posit16.c. Every non-NaR value fits in float64 exactly.
+// PositC is the freestanding Posit<16,1> implementation, also linked into the native ELF.
+func PositC() string { return positPrelude }
+
 const positPrelude = `
 /* Posit<16,1>. Every non-NaR value is a dyadic rational and fits in float64 exactly.
    Arithmetic rounds once, to nearest, ties to even (LSB of the posit clears). */

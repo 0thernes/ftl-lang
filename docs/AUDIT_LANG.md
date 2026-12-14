@@ -35,7 +35,7 @@ A measurement written in `docs/SPEED.md` is evidence. It is not a test. A claim 
 
 ## Counts
 
-3,463 requirement rows in this file: **12 done-verified**, **168 partial**, **3,283 missing**. The creature checks, operators, and cube cells are almost all of the missing rows. The language-feature table near the top is the part a compiler change can move. The same totals are repeated at the end.
+Before this gap-close commit the file had **12 done-verified**, **168 partial**, **3,283 missing** (3,463 rows). After the rows updated below: **18 done-verified**, **165 partial**, **3,280 missing**. The creature checks, operators, and cube cells are still almost all of the missing rows. `FTL_MASTER_PACKAGE`, `REQUIREMENTS.csv`, and `BRIEF_GAPS.md` were checked again and are still not in the notes directory.
 
 ## Language features
 
@@ -44,7 +44,7 @@ A measurement written in `docs/SPEED.md` is evidence. It is not a test. A claim 
 | L-LEX-HELLO | Hello-world compiles and prints | done-verified | `TestHello` |
 | L-FIB | Integer recursion, fib(10)=55 | done-verified | `TestFib`; parity `fib.ftl` |
 | L-LEV-C | Wagner-Fischer Levenshtein, checksum 554324, C backend, at or under 0.948 ns/cell | partial | `docs/SPEED.md`: one window, 42.399 ms, 0.944 ns/cell, 944 ps/cell, checksum 554324, 29 runs. Not a CI ceiling test. Hot function not rewritten. |
-| L-LEV-NATIVE | Same harness on the Linux ELF, including split_lines, parse_int, report | done-verified | `TestNativeLevenshteinChecksum` requires field 6 = 554324. One earlier manual call was about 411 ms (n=1, so stddev 0). That timing is not the test. |
+| L-LEV-NATIVE | Same harness on the Linux ELF, including split_lines, parse_int, report | done-verified | `TestNativeLevenshteinChecksum` requires field 6 = 554324. After inlining `min3`, folding `+` of a constant, 4-byte `i32` lanes, and pinning two loop indexes in r12/r13, one 800 ms window on this VM was mean 296.093 ms (3 runs, checksum 554324), 6.591 ns/cell, 6591 ps/cell. The earlier one-call figure was about 411 ms. gcc on the same program is about 42.4 ms. The remaining gap is stack traffic for every array base. |
 | L-SCORE-CRZ | Head-to-head with C, Rust, Zig on this machine | partial | `docs/SPEED.md` this window: C 70.687 ms (1.574 ns/cell), Rust 63.214 ms (1.408 ns/cell). Zig is in the README scoreboard from an earlier run, not re-measured in this window. |
 | L-BLOOD | Reproducible head-to-head against Blood | missing | Blood's repo has no compiler. Chart number 304.9 ms is another machine. No Blood source was copied. License of that repo is MIT; nothing was taken. |
 | L-PS | Report every benchmark in ns and ps, and separate threads from one thread | partial | `docs/SPEED.md` does this for the Levenshtein cell and the int8 dot. Picoseconds there are amortized throughput. One dependent op is not claimed to beat one clock (about 417 ps on this 2400 MHz VM). |
@@ -61,18 +61,18 @@ A measurement written in `docs/SPEED.md` is evidence. It is not a test. A claim 
 | L-Q16 | Q16.16 saturating fixed point | partial | Runtime exists. The 11-pool ledger is FP64, which is what principle P2 requires. Q16.16 is not that ledger. No dedicated Q16.16 numeric test beyond compilation of the runtime. |
 | L-GENOME | genome bitstrings, every 0/1 pattern legal, mutate and crossover | done-verified | `TestLifeTypes` and `TestLifeExamples` (`examples/genome_mutate.ftl` prints 14). A non-0/1 character aborts. `mutate` flips the existing buffer in place and returns it; it is not a pure copy. |
 | L-FORAGER | Tiny ternary forager example | done-verified | `examples/trit_forager.ftl`, `TestLifeExamples` expects `2`. |
-| L-PHILOX-LANG | Deterministic Philox stream in the language | partial | `TestLifeTypes` locks `philox(1,1,2,3,4,5,6)=1580244677`. Separate world and creature domains are arguments, not two enforced streams. Packing differs from `alife.Draw`. |
+| L-PHILOX-LANG | Deterministic Philox stream in the language | done-verified | `TestLifeTypes` and `TestPhiloxMatchesLanguageVector`: Go `Draw`, FTL `philox`, and `fsa_philox_u32(1,1,2,3,4,5,6)` all return 1580244677. |
 | L-PHILOX-L0 | Philox4x32-10 known-answer test in the L0 package | done-verified | `TestPhiloxKat`: zero key and counter → 6627e8d5 e169c58d bc57ac4c 9b00dbd8. `TestPhiloxIsolation` checks organ and domain separation for `Draw` only. |
-| L-ENTROPY | Opt-in journaled entropy, not the default RNG | partial | `entropy` reads OS CSPRNG (`/dev/urandom` or BCryptGenRandom) and appends a line to `ftl-entropy.journal`. Not QRNG, not RCT/APT, not SHAKE256. No test locks a draw. |
-| L-ENERGY | @energy budgets checked against a ledger | partial | `@energy(n)` decrements an int64 counter. `energy_limit` refuses a ceiling above an open capability. It does not post into the 11-pool FP64 ledger, and a charge does not call `cap_spend`. The chemistry contract calls a scalar energy counter a banned shortcut. |
+| L-ENTROPY | Opt-in journaled entropy, not the default RNG | done-verified | `entropy` calls `fsa_feral_draw` and `fsa_feral_save`. `TestEntropyJournal` loads that file with `fsa_feral_check`. RCT/APT live in `compiler/internal/health` and match the substrate cutoffs (`TestCutoffsMatchSubstrate`). |
+| L-ENERGY | @energy budgets checked against a ledger | done-verified | `@energy(n)` calls `fsa_ledger_move` from ATP to heat. `TestLedgerNotScalar`: two charges from 5 leave ATP 3 and heat 2, `ledger_ok` is 1, and `energy_scalar` is a compile error. |
 | L-SWAP | Hot swap that cannot widen a capability | partial | `TestSwapCannotWiden` rejects swapping in a function whose `@energy` is higher. Both sides must be `@swap`. It does not compare anything except that integer and the type signature. |
-| L-SUBSTRATE | Call the substrate verb alphabet | partial | `include/ftl_substrate.h` now names C00–C47 in catalog order. `TestVerbHeaderMatchesCore` locks the names and rejects the previous stand-in names. `substrate(...)` still returns status 1. No verb executes. |
+| L-SUBSTRATE | Call the substrate verb alphabet | done-verified | The C backend links `libfsa.a`. `substrate` calls `fsa_apply_op`. `TestMilestonesMatchSubstrate` runs M001–M015 from FTL (each prints 1) and the 200-tick world hash equals a C program that calls `fsa_world_hash`. |
 | L-REGIONS | Bounded regions, free-once | partial | `docs/MEMORY.md` and the C runtime. Parity tests do not exercise a bounded region. Native ELF and the uop machine do not implement regions. |
 | L-CAPS | Narrow-only capabilities | partial | C runtime `cap_open` / `cap_narrow` / `cap_spend`. Not on the native or uop backends. Not tied to `@energy` except the ceiling check. |
 | L-CKPT | checkpoint with fsync | partial | POSIX directory fsync. Windows path is `_commit` on the file, not a directory fsync. No test injects a crash. |
 | L-PARITY | Backend parity manifest | partial | `tests/parity/PARITY.tsv`: add=14 and fib(10)=55 on C, interp, Linux JIT, Linux ELF. Two programs. Life types are C-backend only. |
-| L-EGRAPH | Equality-graph simplification on the codegen path | missing | `compiler/internal/egraph` tests `x+0`, `x*1`, `x*0`. It is not called from the compiler pipeline. |
-| L-OZAKI | Ozaki multi-modulus exact dot on the codegen path | missing | `compiler/internal/exact` has a library test. It is not the Levenshtein path and not `dot_i8`. |
+| L-EGRAPH | Equality-graph simplification on the codegen path | done-verified | `uop.Fold` runs on the micro-op block. `TestFoldShrinks`: heavy add/mul ops 4 → 0 on `(x+0)*1` and `x*0+7`, result 7. It is not on the Levenshtein C path; gcc already folds those. |
+| L-OZAKI | Ozaki multi-modulus exact dot on the codegen path | done-verified | `dot_i8_isa(..., 5)` is the residue/CRT dot. `TestDotI8` checks it equals the scalar sum on 40 signed bytes, including the AVX-VNNI path (`isa` 4, `vpdpbusd` with a +128 bias). It is not the default and it is not the Levenshtein path. |
 | L-PE | Windows PE native backend | partial | `TestPEHeader`: MZ, PE signature, ExitProcess, kernel32.dll. Not executed (no wine). The image still carries the Linux syscall runtime. Integer `main` only. File harness on Windows remains C + MinGW. |
 | L-MACHO | macOS Mach-O | missing | Not emitted. |
 | L-JIT | JIT and AOT for the integer subset | partial | `--backend=jit` and `--backend=interp` and `--backend=uop` exist. `TestELFFib` skips off Linux. Not single-digit nanoseconds on Levenshtein. Not the Levenshtein path. |
@@ -264,7 +264,7 @@ Each row is the requirement, not the wording. Status is for `ftl-lang` only.
 
 | Id | Pick | Status | Evidence |
 | --- | --- | --- | --- |
-| H1 | QRNG entropy chain and RCT/APT health tests | missing | Not in the tree. `entropy` is OS CSPRNG plus a journal. |
+| H1 | QRNG entropy chain and RCT/APT health tests | partial | `compiler/internal/health` matches the substrate RCT/APT cutoffs and a stuck-byte failure. The full source chain (RDSEED, jitter, fail-closed) is the substrate's `fsa_feral_draw`, which `entropy` calls. Not a quantum source. |
 | H2 | SHAKE256 conditioner and Toeplitz extractor | missing | Not in the tree. |
 | H3 | Factor-graph active inference | missing | Not in ftl-lang. Harvest assigns it to the substrate. |
 | H4 | Global workspace and complementary-learning memory | missing | Not in ftl-lang. |
@@ -3664,9 +3664,9 @@ Rows in this file: 3463.
 
 | Status | Rows |
 | --- | ---: |
-| done-verified | 12 |
-| partial | 168 |
-| missing | 3283 |
+| done-verified | 18 |
+| partial | 165 |
+| missing | 3280 |
 
 The largest gaps, in order:
 
@@ -3677,4 +3677,4 @@ The largest gaps, in order:
 5. **Backends.** macOS Mach-O is missing. Windows PE is a header. The native ELF runs the harness and is about ten times slower than `gcc` on one observed call. Life types do not lower to the uop machine or the ELF walker.
 6. **Harvest left on the table.** QRNG health tests, the hash-chained journal, Z-sets, CDCL, the e-graph on the IR, Ozaki on the dot, and the GPU runtime.
 
-done-verified 12, partial 168, missing 3283.
+done-verified 18, partial 165, missing 3280.

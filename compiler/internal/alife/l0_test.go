@@ -1,6 +1,49 @@
 package alife
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestPhiloxMatchesLanguageVector(t *testing.T) {
+	// Same address as fsa_philox_u32 and the FTL philox(1,1,2,3,4,5,6) test.
+	got := Draw(Key{Ver: 1, Seed: 1, Domain: 1, Entity: 2, Organ: 3, Tick: 4, Purpose: 5, Idx: 6})
+	if got != 1580244677 {
+		t.Fatalf("draw %d", got)
+	}
+	if _, err := exec.LookPath("gcc"); err != nil {
+		return
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "p.c")
+	body := `#include "fsa.h"
+#include <stdio.h>
+int main(void) {
+    printf("%u\n", fsa_philox_u32(1, 1, 2, 3, 4, 5, 6));
+    return 0;
+}
+`
+	if err := os.WriteFile(src, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "p")
+	sub := "/tmp/ftl-substrate"
+	cmd := exec.Command("gcc", "-O2", "-I"+filepath.Join(sub, "include"), "-o", bin, src,
+		filepath.Join(sub, "build", "libfsa.a"), "-lm")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	out, err := exec.Command(bin).CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(out)) != "1580244677" {
+		t.Fatalf("substrate %q", out)
+	}
+}
 
 func TestPhiloxKat(t *testing.T) {
 	// Random123 kat: philox4x32 10, counter and key all zero.

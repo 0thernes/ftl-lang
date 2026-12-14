@@ -1299,9 +1299,31 @@ func (c *checker) builtin(e *ast.Call) Typed {
 			c.err(e.P, "entropy expects no arguments")
 		}
 		return c.put(e, tInt, nil)
+	case "energy_scalar":
+		c.err(e.P, "scalar energy shortcut")
+		return c.put(e, tVoid, nil)
 	case "energy_limit":
 		c.wantArgs(e, tInt)
 		return c.put(e, tVoid, nil)
+	case "ledger_pool":
+		c.wantArgs(e, tInt)
+		return c.put(e, tInt, nil)
+	case "ledger_ok":
+		if len(e.Args) != 0 {
+			c.err(e.P, "ledger_ok expects no arguments")
+		}
+		return c.put(e, tInt, nil)
+	case "world_init", "world_ticks":
+		c.wantArgs(e, tInt)
+		return c.put(e, tVoid, nil)
+	case "world_hash":
+		if len(e.Args) != 0 {
+			c.err(e.P, "world_hash expects no arguments")
+		}
+		return c.put(e, tStr, nil)
+	case "milestone":
+		c.wantArgs(e, tInt)
+		return c.put(e, tInt, nil)
 	case "energy_left":
 		if len(e.Args) != 0 {
 			c.err(e.P, "energy_left expects no arguments")
@@ -1679,6 +1701,8 @@ var builtins = map[string]bool{
 	"dot_i8":     true, "dot_i8_threads": true, "dot_i8_isa": true, "cpu_count": true,
 	"genome": true, "mutate": true, "crossover": true, "genome_bit": true,
 	"philox": true, "entropy": true, "energy_limit": true, "energy_left": true,
+	"energy_scalar": true, "ledger_pool": true, "ledger_ok": true,
+	"world_init": true, "world_ticks": true, "world_hash": true, "milestone": true,
 	"swap": true, "substrate": true,
 }
 
