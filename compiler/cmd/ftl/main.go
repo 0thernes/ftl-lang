@@ -154,10 +154,10 @@ func build(cmd string, args []string) error {
 	if debug {
 		cflags = []string{"-O0", "-g", "-std=gnu11", "-ftrapv", "-Wno-unused-function", "-Wno-unused-variable"}
 	}
-	cflags = append(cflags, "-o", out, cpath, "-lm", "-lpthread")
+	cflags = append(cflags, "-o", out, cpath, "-pthread", "-lm")
 	if extra := os.Getenv("FTL_CFLAGS"); extra != "" {
 		cflags = append([]string{}, splitFields(extra)...)
-		cflags = append(cflags, "-o", out, cpath, "-lm", "-lpthread")
+		cflags = append(cflags, "-o", out, cpath, "-pthread", "-lm")
 	}
 	g := exec.Command(cc, cflags...)
 	g.Stdout = os.Stdout

@@ -18,15 +18,13 @@ jobs:
           go-version: "1.22"
       - name: C compiler on Windows
         if: runner.os == 'Windows'
-        uses: egor-tensin/setup-gcc@v1
+        uses: egor-tensin/setup-mingw@v2
         with:
           platform: x64
       - name: Unit and example tests
         shell: bash
         run: |
-          cd compiler && go test ./...
-          cd ..
-          mkdir -p bin
-          (cd compiler && go build -o ../bin/ftl ./cmd/ftl)
-          ./bin/ftl run examples/hello.ftl
-          ./bin/ftl run examples/fibonacci.ftl -- 10
+          cd compiler
+          go test ./...
+          go run ./cmd/ftl run ../examples/hello.ftl
+          go run ./cmd/ftl run ../examples/fibonacci.ftl -- 10
