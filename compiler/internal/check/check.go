@@ -194,6 +194,18 @@ func (f FuncT) String() string {
 	return s
 }
 
+// Closure is a function value that captured locals by copy.
+type Closure struct{ Fn FuncT }
+
+func (c Closure) isType()        {}
+func (c Closure) String() string { return c.Fn.String() }
+
+// Capture is one local copied into a closure environment.
+type Capture struct {
+	Name string
+	Type Type
+}
+
 // Typed is the type of an expression, plus a constant value when it is untyped.
 type Typed struct {
 	T     Type
@@ -209,6 +221,7 @@ type Info struct {
 	EnumPayload map[string]Type
 	Params      map[*ast.FuncDecl][]Type
 	Results     map[*ast.FuncDecl]Type
+	Captures    map[string][]Capture
 	Main        *ast.FuncDecl
 }
 
@@ -254,6 +267,7 @@ func Check(f *ast.File) (info *Info, err error) {
 			EnumPayload: map[string]Type{},
 			Params:      map[*ast.FuncDecl][]Type{},
 			Results:     map[*ast.FuncDecl]Type{},
+			Captures:    map[string][]Capture{},
 		},
 		structs:  map[string]*Struct{},
 		funcs:    map[string]*sig{},
@@ -261,6 +275,8 @@ func Check(f *ast.File) (info *Info, err error) {
 		enums:    map[string]*enumInfo{},
 		variants: map[string]*variantInfo{},
 		generic:  map[string]*ast.FuncDecl{},
+		impls:    map[string]map[string]bool{},
+		traits:   map[string][]string{},
 	}
 	defer func() {
 		if r := recover(); r != nil {
@@ -311,6 +327,9 @@ type checker struct {
 	enums    map[string]*enumInfo
 	variants map[string]*variantInfo
 	generic  map[string]*ast.FuncDecl
+	impls    map[string]map[string]bool
+	traits   map[string][]string
+	caps     []Capture
 	scope    *scope
 	fn       *ast.FuncDecl
 	letInit  bool
@@ -374,8 +393,29 @@ func (c *checker) collect(f *ast.File) {
 		}
 		c.info.Structs[s.Name] = *st
 	}
+	for _, tr := range f.Traits {
+		if _, ok := c.traits[tr.Name]; ok {
+			c.err(tr.P, "trait "+tr.Name+" redefined")
+		}
+		c.traits[tr.Name] = tr.Methods
+	}
 	for _, fn := range f.Funcs {
 		c.collectFunc(fn)
+	}
+	for _, im := range f.Impls {
+		methods, ok := c.traits[im.Trait]
+		if !ok {
+			c.err(im.P, "unknown trait "+im.Trait)
+		}
+		if c.impls[im.Type] == nil {
+			c.impls[im.Type] = map[string]bool{}
+		}
+		c.impls[im.Type][im.Trait] = true
+		for _, name := range methods {
+			if c.methods[im.Type][name] == nil {
+				c.err(im.P, fmt.Sprintf("%s does not implement %s: missing %s", im.Type, im.Trait, name))
+			}
+		}
 	}
 	if c.info.Main == nil {
 		c.err(ast.Pos{Line: 1, Col: 1}, "program needs fn main")
@@ -496,8 +536,21 @@ func (e BasicEnum) isType()        {}
 func (e BasicEnum) String() string { return e.Name }
 
 func (c *checker) checkFunc(fn *ast.FuncDecl) {
+	c.checkFuncScope(fn, false)
+}
+
+func (c *checker) checkFuncScope(fn *ast.FuncDecl, atRoot bool) {
 	if fn.Body == nil {
 		return
+	}
+	saved := c.scope
+	savedFn := c.fn
+	if atRoot {
+		root := c.scope
+		for root != nil && root.parent != nil {
+			root = root.parent
+		}
+		c.scope = root
 	}
 	c.fn = fn
 	c.push()
@@ -520,6 +573,8 @@ func (c *checker) checkFunc(fn *ast.FuncDecl) {
 	}
 	c.checkBlock(fn.Body)
 	c.pop()
+	c.scope = saved
+	c.fn = savedFn
 }
 
 func (c *checker) checkBlock(b *ast.Block) {
@@ -708,7 +763,7 @@ func (c *checker) expr(e ast.Expr) Typed {
 			c.err(e.P, fmt.Sprintf("undefined %s", e.Name))
 		}
 		if c.fn != nil && strings.HasPrefix(c.fn.Name, "lambda_") && sym.owner != nil && sym.owner != c.fn {
-			c.err(e.P, "closures that capture locals are not in this version; pass the value as a parameter")
+			c.noteCapture(e.Name, sym.typ)
 		}
 		return c.put(e, sym.typ, nil)
 	case *ast.IntLit:
@@ -933,7 +988,12 @@ func (c *checker) call(e *ast.Call) Typed {
 	sg, ok := c.funcs[e.Func]
 	if !ok {
 		if sym := c.scope.lookup(e.Func); sym != nil {
-			if ft, isFn := sym.typ.(FuncT); isFn {
+			ft, isFn := sym.typ.(FuncT)
+			if cl, ok := sym.typ.(Closure); ok {
+				ft = cl.Fn
+				isFn = true
+			}
+			if isFn {
 				if len(e.Args) != len(ft.Params) {
 					c.err(e.P, "wrong number of arguments")
 				}
@@ -941,7 +1001,9 @@ func (c *checker) call(e *ast.Call) Typed {
 					got := c.expr(arg)
 					c.adapt(arg.At(), got, ft.Params[i])
 				}
-				e.Callee = &ast.Ident{P: e.P, Name: e.Func}
+				id := &ast.Ident{P: e.P, Name: e.Func}
+				c.info.Exprs[id] = Typed{T: sym.typ}
+				e.Callee = id
 				e.Func = ""
 				res := ft.Result
 				if res == nil {
@@ -1254,6 +1316,9 @@ func same(a, b Type) bool {
 	case BasicEnum:
 		be, ok := b.(BasicEnum)
 		return ok && a.Name == be.Name
+	case Closure:
+		bc, ok := b.(Closure)
+		return ok && same(a.Fn, bc.Fn)
 	default:
 		return false
 	}
@@ -1431,11 +1496,24 @@ func (c *checker) instantiate(e *ast.Call) Typed {
 		types = append(types, t)
 		parts = append(parts, strings.ReplaceAll(t.String(), " ", ""))
 	}
+	for i, b := range tmpl.Bounds {
+		if b == "" {
+			continue
+		}
+		if _, ok := c.traits[b]; !ok {
+			c.err(e.P, "unknown trait "+b)
+		}
+		tn := typeKey(types[i])
+		if c.impls[tn] == nil || !c.impls[tn][b] {
+			c.err(e.P, fmt.Sprintf("%s does not implement %s", tn, b))
+		}
+	}
 	name := e.Func + "__" + strings.Join(parts, "_")
 	if _, exists := c.funcs[name]; !exists {
 		clone := cloneFunc(tmpl)
 		clone.Name = name
 		clone.TypeParams = nil
+		clone.Bounds = nil
 		sub := map[string]ast.TypeExpr{}
 		for i, p := range tmpl.TypeParams {
 			sub[p] = e.TypeArgs[i]
@@ -1443,7 +1521,7 @@ func (c *checker) instantiate(e *ast.Call) Typed {
 		substFunc(clone, sub)
 		c.file.Funcs = append(c.file.Funcs, clone)
 		c.collectFunc(clone)
-		c.checkFunc(clone)
+		c.checkFuncScope(clone, true)
 		c.escape(clone)
 	}
 	sg := c.funcs[name]
@@ -1475,9 +1553,33 @@ func (c *checker) checkLambda(e *ast.Lambda) Typed {
 	}
 	c.file.Funcs = append(c.file.Funcs, fn)
 	c.collectFunc(fn)
-	// Reject captures: body idents must be params or globals already in scope.
+	c.caps = nil
 	c.checkFunc(fn)
+	if len(c.caps) > 0 {
+		c.info.Captures[fn.Name] = append([]Capture(nil), c.caps...)
+		return c.put(e, Closure{Fn: FuncT{Params: params, Result: res}}, nil)
+	}
 	return c.put(e, FuncT{Params: params, Result: res}, nil)
+}
+
+func (c *checker) noteCapture(name string, t Type) {
+	for _, cap := range c.caps {
+		if cap.Name == name {
+			return
+		}
+	}
+	c.caps = append(c.caps, Capture{Name: name, Type: t})
+}
+
+func typeKey(t Type) string {
+	switch t := t.(type) {
+	case Struct:
+		return t.Name
+	case BasicEnum:
+		return t.Name
+	default:
+		return t.String()
+	}
 }
 
 func (c *checker) checkMethod(e *ast.MethodCall) Typed {

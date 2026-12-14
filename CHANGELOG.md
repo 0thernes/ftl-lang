@@ -6,6 +6,8 @@ Language surface that actually compiles and runs: every integer width (`i8` thro
 
 Tooling: `ftl build/run` with `--debug`, `--release`, and `--backend=c|native`. `gcc` falls back to `cc`. The native backend writes a Linux x86-64 ELF itself.
 
+The integer subset also lowers to one micro-op program (`--backend=interp`, `--backend=jit`, `--backend=uop`). `compiler/internal/alife` is the v3 L0 kernel: Philox4x32-10, the 11-pool Kahan–Neumaier ledger, the five-gear clock, a fixed arena, and the `Q ≤ 10` cap. See `docs/BOTTOM.md`. Capturing closures copy locals into a heap environment. Traits are `trait` / `impl` plus a generic bound `T: Trait`.
+
 Benchmarks: Fortran, Ada, and SBCL join C, Rust, and Zig. A hand-written assembly row kernel is on the scoreboard. Results include nanoseconds per DP cell.
 
 ## v0

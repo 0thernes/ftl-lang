@@ -15,6 +15,7 @@ typedef struct { int32_t *ptr; int64_t len; } FtlSlice_i32;
 typedef struct { bool *ptr; int64_t len; } FtlSlice_bool;
 typedef struct { FtlStr *ptr; int64_t len; } FtlSlice_str;
 typedef int32_t FtlV4 __attribute__((vector_size(16)));
+typedef struct { void *fn; void *env; } FtlClo;
 
 static FtlSlice_str ftl_argv_slice;
 

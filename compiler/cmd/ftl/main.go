@@ -9,6 +9,7 @@ import (
 	"github.com/0thernes/ftl/internal/compile"
 	"github.com/0thernes/ftl/internal/gen"
 	"github.com/0thernes/ftl/internal/native"
+	"github.com/0thernes/ftl/internal/uop"
 )
 
 func main() {
@@ -23,7 +24,7 @@ func main() {
 			os.Exit(1)
 		}
 	case "version", "-v", "--version":
-		fmt.Println("ftl v0")
+		fmt.Println("ftl v1")
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -85,6 +86,61 @@ func build(cmd string, args []string) error {
 	file, info, err := compile.Front(string(text))
 	if err != nil {
 		return fmt.Errorf("%s: %w", src, err)
+	}
+	if backend == "interp" || backend == "jit" || backend == "uop" {
+		p, err := uop.Lower(file, info)
+		if err != nil {
+			return err
+		}
+		switch backend {
+		case "interp":
+			v, prints, err := uop.Eval(p)
+			if err != nil {
+				return err
+			}
+			for _, n := range prints {
+				fmt.Println(n)
+			}
+			if cmd == "run" {
+				fmt.Println(v)
+			}
+			return nil
+		case "jit":
+			img, err := uop.Assemble(p)
+			if err != nil {
+				return err
+			}
+			v, err := uop.Exec(img)
+			if err != nil {
+				return err
+			}
+			fmt.Println(v)
+			return nil
+		default:
+			img, err := uop.Assemble(p)
+			if err != nil {
+				return err
+			}
+			if out == "" {
+				out = stringsTrimSuffix(filepath.Base(src), ".ftl")
+			}
+			if err := os.WriteFile(out, uop.ELF(img), 0o755); err != nil {
+				return err
+			}
+			if cmd == "run" {
+				r := exec.Command(out, runArgs...)
+				r.Stdout = os.Stdout
+				r.Stderr = os.Stderr
+				if err := r.Run(); err != nil {
+					if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() != 0 {
+						fmt.Println(ee.ExitCode())
+						return nil
+					}
+					return err
+				}
+			}
+			return nil
+		}
 	}
 	if backend == "native" {
 		img, err := native.Compile(file, info)

@@ -39,8 +39,10 @@ type gen struct {
 	lens    map[string]sym
 	ranges  []loopRange
 	extras  map[string]string
-	defers  [][]ast.Stmt
-	debug   bool
+	defers    [][]ast.Stmt
+	debug     bool
+	captured  map[string]bool
+	capFn     string
 }
 
 type symKind int
@@ -113,6 +115,7 @@ func (g *gen) emitProtos() {
 	if len(g.f.Consts) > 0 {
 		g.b.WriteByte('\n')
 	}
+	g.emitCaptures()
 	g.emitEnums()
 	for _, fn := range g.f.Funcs {
 		if len(fn.TypeParams) > 0 {
@@ -121,6 +124,19 @@ func (g *gen) emitProtos() {
 		fmt.Fprintf(&g.b, "%s;\n", g.signature(fn))
 	}
 	g.b.WriteByte('\n')
+}
+
+func (g *gen) emitCaptures() {
+	for name, caps := range g.info.Captures {
+		if len(caps) == 0 {
+			continue
+		}
+		fmt.Fprintf(&g.b, "typedef struct {\n")
+		for _, c := range caps {
+			fmt.Fprintf(&g.b, "    %s %s;\n", g.ctype(c.Type), c.Name)
+		}
+		fmt.Fprintf(&g.b, "} FtlEnv_%s;\n\n", name)
+	}
 }
 
 func (g *gen) emitEnums() {
@@ -154,6 +170,9 @@ func fname(fn *ast.FuncDecl) string {
 func (g *gen) signature(fn *ast.FuncDecl) string {
 	ret := g.ctype(g.info.Results[fn])
 	var params []string
+	if len(g.info.Captures[fn.Name]) > 0 {
+		params = append(params, "void *ftl_env")
+	}
 	idx := 0
 	if fn.Receiver != nil {
 		params = append(params, g.paramDecl(g.info.Params[fn][0], "v_"+fn.Receiver.Name))
@@ -180,6 +199,15 @@ func (g *gen) emitFunc(fn *ast.FuncDecl) {
 		return
 	}
 	g.fn = fn
+	g.captured = nil
+	g.capFn = ""
+	if caps := g.info.Captures[fn.Name]; len(caps) > 0 {
+		g.captured = map[string]bool{}
+		g.capFn = fn.Name
+		for _, c := range caps {
+			g.captured[c.Name] = true
+		}
+	}
 	g.nonneg = map[string]bool{}
 	g.collLen = map[string]sym{}
 	g.lens = map[string]sym{}
@@ -449,6 +477,9 @@ func (g *gen) fresh() string {
 func (g *gen) expr(e ast.Expr) string {
 	switch e := e.(type) {
 	case *ast.Ident:
+		if g.captured != nil && g.captured[e.Name] {
+			return fmt.Sprintf("((FtlEnv_%s *)ftl_env)->%s", g.capFn, e.Name)
+		}
 		return "v_" + e.Name
 	case *ast.IntLit:
 		if e.Val > 2147483647 || e.Val < -2147483648 {
@@ -475,7 +506,17 @@ func (g *gen) expr(e ast.Expr) string {
 	case *ast.TupleLit:
 		return g.tupleLit(e)
 	case *ast.Lambda:
-		return fmt.Sprintf("(&ftlu_lambda_%d_%d)", e.P.Line, e.P.Col)
+		name := fmt.Sprintf("lambda_%d_%d", e.P.Line, e.P.Col)
+		caps := g.info.Captures[name]
+		if len(caps) == 0 {
+			return fmt.Sprintf("(&ftlu_%s)", name)
+		}
+		tmp := g.fresh()
+		g.line("FtlEnv_%s *%s = (FtlEnv_%s *)malloc(sizeof(FtlEnv_%s));", name, tmp, name, name)
+		for _, c := range caps {
+			g.line("%s->%s = v_%s;", tmp, c.Name, c.Name)
+		}
+		return fmt.Sprintf("((FtlClo){.fn=(void *)&ftlu_%s, .env=%s})", name, tmp)
 	case *ast.MethodCall:
 		args := []string{g.expr(e.Recv)}
 		for _, a := range e.Args {
@@ -633,8 +674,28 @@ func (g *gen) index(e *ast.Index) string {
 	return fmt.Sprintf("(%s).ptr[ftl_check((%s).len, %s)]", base, base, idx)
 }
 
+func (g *gen) closureCall(e *ast.Call, cl check.Closure) string {
+	cal := g.expr(e.Callee)
+	ret := "void"
+	if cl.Fn.Result != nil && cl.Fn.Result.String() != "void" {
+		ret = g.ctype(cl.Fn.Result)
+	}
+	ps := []string{"void *"}
+	for _, p := range cl.Fn.Params {
+		ps = append(ps, g.ctype(p))
+	}
+	args := []string{cal + ".env"}
+	for _, a := range e.Args {
+		args = append(args, g.expr(a))
+	}
+	return fmt.Sprintf("((%s (*)(%s))(%s.fn))(%s)", ret, strings.Join(ps, ", "), cal, strings.Join(args, ", "))
+}
+
 func (g *gen) call(e *ast.Call) string {
 	if e.Callee != nil {
+		if cl, ok := g.typ(e.Callee).(check.Closure); ok {
+			return g.closureCall(e, cl)
+		}
 		var args []string
 		for _, a := range e.Args {
 			args = append(args, g.expr(a))
@@ -826,6 +887,8 @@ func (g *gen) ctype(t check.Type) string {
 		return g.funcPtr(t)
 	case check.BasicEnum:
 		return "FtlE_" + t.Name
+	case check.Closure:
+		return "FtlClo"
 	}
 	return "int64_t"
 }

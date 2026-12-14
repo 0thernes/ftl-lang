@@ -13,7 +13,21 @@ type File struct {
 	Consts  []*ConstDecl
 	Structs []*StructDecl
 	Enums   []*EnumDecl
+	Traits  []*TraitDecl
+	Impls   []*ImplDecl
 	Funcs   []*FuncDecl
+}
+
+type TraitDecl struct {
+	P       Pos
+	Name    string
+	Methods []string
+}
+
+type ImplDecl struct {
+	P     Pos
+	Trait string
+	Type  string
 }
 
 type ImportDecl struct {
@@ -59,7 +73,8 @@ type FuncDecl struct {
 	P          Pos
 	Name       string
 	TypeParams []string
-	Receiver   *Param // method receiver; nil for free functions
+	Bounds     []string // parallel to TypeParams; empty string means no trait bound
+	Receiver   *Param   // method receiver; nil for free functions
 	Params     []Param
 	Result     TypeExpr // nil means void
 	Body       *Block   // nil for extern

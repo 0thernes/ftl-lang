@@ -79,10 +79,16 @@ func (p *parser) parseFile() *ast.File {
 			f.Structs = append(f.Structs, p.parseStruct())
 		case lexer.Enum:
 			f.Enums = append(f.Enums, p.parseEnum())
+		case lexer.Trait:
+			f.Traits = append(f.Traits, p.parseTrait())
+		case lexer.Impl:
+			im, fns := p.parseImpl()
+			f.Impls = append(f.Impls, im)
+			f.Funcs = append(f.Funcs, fns...)
 		case lexer.Fn, lexer.Extern:
 			f.Funcs = append(f.Funcs, p.parseFunc())
 		default:
-			p.fail(p.peek(), "expected fn, struct, enum, const, import, or extern")
+			p.fail(p.peek(), "expected fn, struct, enum, trait, impl, const, import, or extern")
 		}
 	}
 	return f
@@ -104,6 +110,43 @@ func (p *parser) parseConst() *ast.ConstDecl {
 	v := p.parseExpr()
 	p.want(lexer.Semi)
 	return &ast.ConstDecl{P: pos(kw), Name: name.Lit, Type: ty, Value: v}
+}
+
+func (p *parser) parseTrait() *ast.TraitDecl {
+	kw := p.want(lexer.Trait)
+	name := p.want(lexer.Ident)
+	p.want(lexer.LBrace)
+	var methods []string
+	for p.peek().Kind != lexer.RBrace && p.peek().Kind != lexer.EOF {
+		p.want(lexer.Fn)
+		id := p.want(lexer.Ident)
+		methods = append(methods, id.Lit)
+		for p.peek().Kind != lexer.Semi && p.peek().Kind != lexer.EOF && p.peek().Kind != lexer.RBrace {
+			p.bump()
+		}
+		if p.peek().Kind == lexer.Semi {
+			p.bump()
+		}
+	}
+	p.want(lexer.RBrace)
+	return &ast.TraitDecl{P: pos(kw), Name: name.Lit, Methods: methods}
+}
+
+func (p *parser) parseImpl() (*ast.ImplDecl, []*ast.FuncDecl) {
+	kw := p.want(lexer.Impl)
+	tr := p.want(lexer.Ident)
+	if p.peek().Kind != lexer.For {
+		p.fail(p.peek(), "expected for")
+	}
+	p.bump()
+	ty := p.want(lexer.Ident)
+	p.want(lexer.LBrace)
+	var fns []*ast.FuncDecl
+	for p.peek().Kind == lexer.Fn {
+		fns = append(fns, p.parseFunc())
+	}
+	p.want(lexer.RBrace)
+	return &ast.ImplDecl{P: pos(kw), Trait: tr.Lit, Type: ty.Lit}, fns
 }
 
 func (p *parser) parseEnum() *ast.EnumDecl {
@@ -187,12 +230,19 @@ func (p *parser) parseFunc() *ast.FuncDecl {
 	} else {
 		name = p.want(lexer.Ident)
 	}
-	var tparams []string
+	var tparams, bounds []string
 	if p.peek().Kind == lexer.Lt {
 		p.bump()
 		for {
 			id := p.want(lexer.Ident)
 			tparams = append(tparams, id.Lit)
+			bound := ""
+			if p.peek().Kind == lexer.Colon {
+				p.bump()
+				b := p.want(lexer.Ident)
+				bound = b.Lit
+			}
+			bounds = append(bounds, bound)
 			if p.peek().Kind == lexer.Comma {
 				p.bump()
 				continue
@@ -224,10 +274,10 @@ func (p *parser) parseFunc() *ast.FuncDecl {
 	}
 	if ext {
 		p.want(lexer.Semi)
-		return &ast.FuncDecl{P: pos(kw), Name: name.Lit, TypeParams: tparams, Receiver: recv, Params: params, Result: result, Extern: true}
+		return &ast.FuncDecl{P: pos(kw), Name: name.Lit, TypeParams: tparams, Bounds: bounds, Receiver: recv, Params: params, Result: result, Extern: true}
 	}
 	body := p.parseBlock()
-	return &ast.FuncDecl{P: pos(kw), Name: name.Lit, TypeParams: tparams, Receiver: recv, Params: params, Result: result, Body: body}
+	return &ast.FuncDecl{P: pos(kw), Name: name.Lit, TypeParams: tparams, Bounds: bounds, Receiver: recv, Params: params, Result: result, Body: body}
 }
 
 func (p *parser) parseType() ast.TypeExpr {
