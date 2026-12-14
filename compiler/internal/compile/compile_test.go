@@ -223,5 +223,5 @@ func buildAndRun(t *testing.T, src string) string {
 	if err != nil {
 		t.Fatalf("run failed: %v\n%s", err, out)
 	}
-	return string(out)
+	return strings.ReplaceAll(string(out), "\r\n", "\n")
 }
