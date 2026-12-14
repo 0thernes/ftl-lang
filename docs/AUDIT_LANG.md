@@ -35,7 +35,7 @@ A measurement written in `docs/SPEED.md` is evidence. It is not a test. A claim 
 
 ## Counts
 
-The first pass on this file, before the package existed, ended at **18 done-verified**, **165 partial**, **3,280 missing** (3,463 rows in that older list). The package rescore is a different list of 3,475 rows and is in `docs/AUDIT_REQUIREMENTS.md`: **3 done-verified**, **102 partial**, **1,719 missing**, **1,651 not-this-repo**. Claims are in `docs/AUDIT_CLAIMS.md`. Gap ids are in `docs/AUDIT_GAPS.md`. The native ELF figure in the row below is the later 290.052 ms window.
+The first pass on this file, before the package existed, ended at **18 done-verified**, **165 partial**, **3,280 missing** (3,463 rows in that older list). The package list is 3,475 rows. The first rescore of that list (commit 703e80d) was **3 done-verified**, **102 partial**, **1,719 missing**, **1,651 not-this-repo**. The second pass moved 142 of those rows: **2 done-verified**, **37 partial**, **1,837 missing**, **1,586 not-this-repo**, **13 no-requirement**. Claims are in `docs/AUDIT_CLAIMS.md`. Gap ids are in `docs/AUDIT_GAPS.md`. The native ELF figure in the row below is the 290.052 ms window.
 
 ## Language features
 

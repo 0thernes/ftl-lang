@@ -21,3 +21,4 @@ Checked against ftl-lang main on 14 Dec 2026. Verdicts are verified, wrong, or u
 | e-graph fold reduces heavy ops 4 to 0 | verified | `go test ./internal/uop -run TestFoldShrinks`. |
 | Entropy journal matches the substrate checker | verified | `go test ./internal/compile -run TestEntropyJournal`. |
 | License is PolyForm Noncommercial and docs are CC BY-NC | verified | `LICENSE` and `LICENSE-DOCS` on main since 18d89b0. Not re-hashed this session. |
+| R03458 is done because the license is non-commercial | wrong | The row also names MIT and Apache. Own code is not under those. Second pass marks R03458 partial. |

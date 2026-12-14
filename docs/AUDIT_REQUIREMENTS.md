@@ -1,8 +1,16 @@
 # Requirement rescore
 
-The package file REQUIREMENTS.csv has 3475 rows. Its status column was not used as the result. Each row below was assigned against ftl-lang main.
+Second pass, 14 Dec 2026. The first rescore on commit 703e80d marked 3 done-verified, 102 partial, 1719 missing, 1651 not-this-repo. This pass re-assigned every row. The package status column was still not copied.
 
-A row is done-verified only when the whole row is what a named test locks. Milestone rows M001-M015 are partial: `TestMilestonesMatchSubstrate` prints 1 and the world hash matches `fsa_world_hash`, and that fixture is smaller than the row text.
+What the second pass changed:
+
+- Prompt rows whose only brief id was for the other workspace had been marked not-this-repo. They are in scope. Unmet ones are missing.
+- R00001, R00002, R00004, and R00010 had been missing even though tests cover part of them. They are partial.
+- R03458 had been done-verified. The row also names MIT and Apache. Own code is PolyForm Noncommercial, so the row is partial.
+- Comment rows (no build requirement) are no-requirement, not partial.
+- R03108 stays unmet: the chart machine is not this VM, and Blood has no compiler. R03109 is partial because checksum 554324 is tested.
+
+A row is done-verified only when the whole row is what a named test locks. Tests named below were re-run this session and passed.
 
 ## Package labels, counted, not reused
 
@@ -12,51 +20,63 @@ A row is done-verified only when the whole row is what a named test locks. Miles
 - OUT-OF-SCOPE-WITH-REASON: 188
 - BUILT-VERIFIED: 120
 
-## Rescore
+## Second-pass rescore
 
-- done-verified: 3
-- partial: 102
-- missing: 1719
-- not-this-repo: 1651
+- done-verified: 2
+- partial: 37
+- missing: 1837
+- not-this-repo: 1586
+- no-requirement: 13
 
 Rows: 3475.
 
-## Where the package label and this rescore differ
+## Rows whose status changed since 703e80d
+
+| First rescore | Second pass | Rows |
+| --- | --- | ---: |
+| not-this-repo | missing | 65 |
+| partial | missing | 58 |
+| partial | no-requirement | 13 |
+| missing | partial | 5 |
+| done-verified | partial | 1 |
+
+Changed rows: 142. Unchanged: 3333.
+
+## Package label versus this rescore
 
 | Package label | Rescore | Rows |
 | --- | --- | ---: |
+| MISSING | missing | 912 |
 | MISSING | not-this-repo | 728 |
-| PARTIAL | not-this-repo | 678 |
-| NO-REQUIREMENT | missing | 364 |
-| PARTIAL | missing | 323 |
-| OUT-OF-SCOPE-WITH-REASON | missing | 108 |
+| PARTIAL | not-this-repo | 617 |
+| PARTIAL | missing | 403 |
+| NO-REQUIREMENT | missing | 381 |
+| OUT-OF-SCOPE-WITH-REASON | missing | 109 |
 | NO-REQUIREMENT | not-this-repo | 89 |
-| OUT-OF-SCOPE-WITH-REASON | not-this-repo | 79 |
-| BUILT-VERIFIED | not-this-repo | 77 |
-| NO-REQUIREMENT | partial | 30 |
-| BUILT-VERIFIED | partial | 28 |
-| BUILT-VERIFIED | missing | 14 |
-| MISSING | partial | 4 |
+| OUT-OF-SCOPE-WITH-REASON | not-this-repo | 78 |
+| BUILT-VERIFIED | not-this-repo | 74 |
+| BUILT-VERIFIED | missing | 32 |
+| PARTIAL | partial | 20 |
+| BUILT-VERIFIED | partial | 14 |
+| NO-REQUIREMENT | no-requirement | 13 |
+| MISSING | partial | 2 |
 | PARTIAL | done-verified | 2 |
 | OUT-OF-SCOPE-WITH-REASON | partial | 1 |
-| BUILT-VERIFIED | done-verified | 1 |
-
-Rows where the package said BUILT-VERIFIED and this rescore does not say done-verified are not treated as done.
 
 ## Every row
 
 | Id | Status | Evidence |
 | --- | --- | --- |
-| R00001 | missing | no test in ftl-lang locks this row |
-| R00002 | missing | no test in ftl-lang locks this row |
+| R00001 | partial | THIRD_PARTY.md records reimplementation. No scan proves every asset is original. |
+| R00002 | partial | go test ./internal/compile -run TestLedgerNotScalar and ./internal/alife -run TestLedgerClosureAndLeak passed. Not an XPBD creature closure. |
 | R00003 | not-this-repo | brief ids name the other workspace only |
-| R00004 | missing | no test in ftl-lang locks this row |
+| R00004 | partial | go test ./internal/alife -run TestPhiloxMatchesLanguageVector passed (1580244677). Seed classes are the milestone fixture, not a burn-on-fail CI tier. |
 | R00005 | missing | no test in ftl-lang locks this row |
 | R00006 | missing | no test in ftl-lang locks this row |
 | R00007 | missing | no test in ftl-lang locks this row |
 | R00008 | not-this-repo | brief ids name the other workspace only |
 | R00009 | missing | no test in ftl-lang locks this row |
-| R00010 | missing | no test in ftl-lang locks this row |
+| R00010 | partial | go test ./internal/alife -run TestGearsAndArenaAndQ passed for one buffer and the gear divider. Not a neuron TypedArray arena. |
 | R00011 | missing | no test in ftl-lang locks this row |
 | R00012 | missing | no test in ftl-lang locks this row |
 | R00013 | not-this-repo | brief ids name the other workspace only |
@@ -2108,21 +2128,21 @@ Rows where the package said BUILT-VERIFIED and this rescore does not say done-ve
 | R02059 | not-this-repo | brief ids name the other workspace only |
 | R02060 | missing | no test in ftl-lang locks this row |
 | R02061 | not-this-repo | brief ids name the other workspace only |
-| R02062 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02063 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02064 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02065 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02066 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02067 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02068 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02069 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02070 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02071 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02072 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02073 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02074 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02075 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
-| R02076 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate prints 1 for M001-M015 and matches fsa_world_hash. The test is the substrate's small fixture, not this row's full contract. |
+| R02062 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02063 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02064 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02065 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02066 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02067 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02068 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02069 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02070 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02071 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02072 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02073 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02074 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02075 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
+| R02076 | partial | go test ./internal/compile -run TestMilestonesMatchSubstrate passed this session (fifteen 1s and a matching world hash). The fixture is smaller than this row. |
 | R02077 | missing | no test in ftl-lang locks this row |
 | R02078 | missing | no test in ftl-lang locks this row |
 | R02079 | missing | no test in ftl-lang locks this row |
@@ -3154,8 +3174,8 @@ Rows where the package said BUILT-VERIFIED and this rescore does not say done-ve
 | R03105 | missing | no test in ftl-lang locks this row |
 | R03106 | missing | no test in ftl-lang locks this row |
 | R03107 | missing | no test in ftl-lang locks this row |
-| R03108 | missing | no test in ftl-lang locks this row |
-| R03109 | missing | no test in ftl-lang locks this row |
+| R03108 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03109 | partial | TestNativeLevenshteinChecksum passed, checksum 554324. The chart's machine is not this VM. |
 | R03110 | not-this-repo | brief ids name the other workspace only |
 | R03111 | not-this-repo | brief ids name the other workspace only |
 | R03112 | not-this-repo | brief ids name the other workspace only |
@@ -3335,190 +3355,190 @@ Rows where the package said BUILT-VERIFIED and this rescore does not say done-ve
 | R03286 | not-this-repo | brief ids name the other workspace only |
 | R03287 | not-this-repo | brief ids name the other workspace only |
 | R03288 | not-this-repo | brief ids name the other workspace only |
-| R03289 | missing | not implemented as a language feature; private sources are not quoted |
-| R03290 | missing | not implemented as a language feature; private sources are not quoted |
-| R03291 | missing | not implemented as a language feature; private sources are not quoted |
-| R03292 | missing | not implemented as a language feature; private sources are not quoted |
-| R03293 | missing | not implemented as a language feature; private sources are not quoted |
-| R03294 | missing | not implemented as a language feature; private sources are not quoted |
-| R03295 | missing | not implemented as a language feature; private sources are not quoted |
-| R03296 | missing | not implemented as a language feature; private sources are not quoted |
-| R03297 | missing | not implemented as a language feature; private sources are not quoted |
-| R03298 | missing | not implemented as a language feature; private sources are not quoted |
-| R03299 | missing | not implemented as a language feature; private sources are not quoted |
-| R03300 | missing | not implemented as a language feature; private sources are not quoted |
-| R03301 | missing | not implemented as a language feature; private sources are not quoted |
-| R03302 | missing | not implemented as a language feature; private sources are not quoted |
-| R03303 | missing | not implemented as a language feature; private sources are not quoted |
-| R03304 | missing | not implemented as a language feature; private sources are not quoted |
-| R03305 | missing | not implemented as a language feature; private sources are not quoted |
-| R03306 | missing | not implemented as a language feature; private sources are not quoted |
-| R03307 | missing | not implemented as a language feature; private sources are not quoted |
-| R03308 | missing | not implemented as a language feature; private sources are not quoted |
-| R03309 | missing | not implemented as a language feature; private sources are not quoted |
-| R03310 | partial | go test ./internal/health -run TestCutoffsMatchSubstrate; entropy calls fsa_feral_draw. Not a full QRNG chain in this repo. |
-| R03311 | partial | The journal fsa_feral_check accepts is SHAKE-chained inside the substrate. This repo does not ship its own SHAKE vectors. |
+| R03289 | missing | not a language feature here; private sources are not quoted |
+| R03290 | missing | not a language feature here; private sources are not quoted |
+| R03291 | missing | not a language feature here; private sources are not quoted |
+| R03292 | missing | not a language feature here; private sources are not quoted |
+| R03293 | missing | not a language feature here; private sources are not quoted |
+| R03294 | missing | not a language feature here; private sources are not quoted |
+| R03295 | missing | not a language feature here; private sources are not quoted |
+| R03296 | missing | not a language feature here; private sources are not quoted |
+| R03297 | missing | not a language feature here; private sources are not quoted |
+| R03298 | missing | not a language feature here; private sources are not quoted |
+| R03299 | missing | not a language feature here; private sources are not quoted |
+| R03300 | missing | not a language feature here; private sources are not quoted |
+| R03301 | missing | not a language feature here; private sources are not quoted |
+| R03302 | missing | not a language feature here; private sources are not quoted |
+| R03303 | missing | not a language feature here; private sources are not quoted |
+| R03304 | missing | not a language feature here; private sources are not quoted |
+| R03305 | missing | not a language feature here; private sources are not quoted |
+| R03306 | missing | not a language feature here; private sources are not quoted |
+| R03307 | missing | not a language feature here; private sources are not quoted |
+| R03308 | missing | not a language feature here; private sources are not quoted |
+| R03309 | missing | not a language feature here; private sources are not quoted |
+| R03310 | partial | go test ./internal/health -run TestCutoffsMatchSubstrate passed. Not the full QRNG source chain. |
+| R03311 | partial | TestEntropyJournal passed against fsa_feral_check. This repo does not ship its own SHAKE known-answer vectors. |
 | R03312 | missing | no test in ftl-lang locks this row |
 | R03313 | missing | no test in ftl-lang locks this row |
-| R03314 | partial | region bounded and free-once: docs/MEMORY.md. Not in the parity manifest. |
-| R03315 | partial | cap_open/cap_narrow. @energy uses the ledger, not cap_spend on every charge. |
-| R03316 | done-verified | go test ./internal/compile -run TestDotI8 (isa 5 equals the scalar sum on 40 signed bytes) |
+| R03314 | partial | docs/MEMORY.md regions. Not in tests/parity/PARITY.tsv. |
+| R03315 | partial | cap_open and cap_narrow exist. A charge does not call cap_spend. |
+| R03316 | done-verified | go test ./internal/compile -run TestDotI8 passed this session; isa 5 matched the scalar sum on 40 signed bytes |
 | R03317 | missing | no test in ftl-lang locks this row |
 | R03318 | missing | no test in ftl-lang locks this row |
-| R03319 | partial | checkpoint fsyncs on POSIX. No cert-chain test. |
-| R03320 | partial | tests/parity/PARITY.tsv is add=14 and fib(10)=55. Not an X-macro ISA table. |
+| R03319 | partial | checkpoint fsync is implemented. No certificate-chain test. |
+| R03320 | partial | tests/parity/PARITY.tsv is add=14 and fib(10)=55 only. |
 | R03321 | missing | no test in ftl-lang locks this row |
 | R03322 | missing | no test in ftl-lang locks this row |
-| R03323 | done-verified | go test ./internal/uop -run TestFoldShrinks (heavy ops 4 -> 0, result 7) |
+| R03323 | done-verified | go test ./internal/uop -run TestFoldShrinks passed this session; heavy ops 4 to 0, result 7 |
 | R03324 | missing | no test in ftl-lang locks this row |
-| R03325 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03326 | not-this-repo | brief ids name the other workspace only |
-| R03327 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03328 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03329 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03330 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03331 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03332 | not-this-repo | brief ids name the other workspace only |
-| R03333 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03334 | partial | docs/SPEED.md: C-backend Levenshtein beats C and Rust on this VM; Blood has no compiler; picoseconds are amortized |
-| R03335 | partial | docs/SPEED.md: C-backend Levenshtein beats C and Rust on this VM; Blood has no compiler; picoseconds are amortized |
-| R03336 | missing | no single-digit-ns Levenshtein call, no FPGA, native ELF is 6.457 ns/cell |
-| R03337 | missing | no single-digit-ns Levenshtein call, no FPGA, native ELF is 6.457 ns/cell |
-| R03338 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03339 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03340 | not-this-repo | brief ids name the other workspace only |
-| R03341 | not-this-repo | brief ids name the other workspace only |
-| R03342 | not-this-repo | brief ids name the other workspace only |
-| R03343 | not-this-repo | brief ids name the other workspace only |
-| R03344 | not-this-repo | brief ids name the other workspace only |
-| R03345 | not-this-repo | brief ids name the other workspace only |
-| R03346 | not-this-repo | brief ids name the other workspace only |
-| R03347 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03348 | not-this-repo | brief ids name the other workspace only |
-| R03349 | not-this-repo | brief ids name the other workspace only |
-| R03350 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03351 | not-this-repo | brief ids name the other workspace only |
-| R03352 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03353 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03354 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03355 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03356 | partial | this work is committed on main; old cursor/* branches were not deleted |
-| R03357 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03358 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03359 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03360 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03361 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03362 | not-this-repo | brief ids name the other workspace only |
-| R03363 | not-this-repo | brief ids name the other workspace only |
-| R03364 | not-this-repo | brief ids name the other workspace only |
-| R03365 | not-this-repo | brief ids name the other workspace only |
-| R03366 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03367 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03368 | not-this-repo | brief ids name the other workspace only |
-| R03369 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03370 | not-this-repo | brief ids name the other workspace only |
-| R03371 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03372 | not-this-repo | brief ids name the other workspace only |
-| R03373 | not-this-repo | brief ids name the other workspace only |
-| R03374 | not-this-repo | brief ids name the other workspace only |
-| R03375 | not-this-repo | brief ids name the other workspace only |
-| R03376 | not-this-repo | brief ids name the other workspace only |
-| R03377 | not-this-repo | brief ids name the other workspace only |
-| R03378 | not-this-repo | brief ids name the other workspace only |
-| R03379 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03380 | not-this-repo | brief ids name the other workspace only |
-| R03381 | not-this-repo | brief ids name the other workspace only |
-| R03382 | missing | no single-digit-ns Levenshtein call, no FPGA, native ELF is 6.457 ns/cell |
-| R03383 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03384 | not-this-repo | brief ids name the other workspace only |
-| R03385 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03386 | not-this-repo | brief ids name the other workspace only |
-| R03387 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03388 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03389 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03390 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03391 | not-this-repo | brief ids name the other workspace only |
-| R03392 | not-this-repo | brief ids name the other workspace only |
-| R03393 | not-this-repo | brief ids name the other workspace only |
-| R03394 | not-this-repo | brief ids name the other workspace only |
-| R03395 | not-this-repo | brief ids name the other workspace only |
-| R03396 | not-this-repo | brief ids name the other workspace only |
-| R03397 | not-this-repo | brief ids name the other workspace only |
-| R03398 | partial | go test ./internal/compile -run TestUnicodeOps; not a 100k-glyph catalog |
-| R03399 | not-this-repo | brief ids name the other workspace only |
-| R03400 | not-this-repo | brief ids name the other workspace only |
-| R03401 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03402 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03403 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03404 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03405 | partial | docs/SPEED.md: C-backend Levenshtein beats C and Rust on this VM; Blood has no compiler; picoseconds are amortized |
-| R03406 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03407 | partial | docs/SPEED.md: C-backend Levenshtein beats C and Rust on this VM; Blood has no compiler; picoseconds are amortized |
-| R03408 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03409 | missing | no single-digit-ns Levenshtein call, no FPGA, native ELF is 6.457 ns/cell |
-| R03410 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03411 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03412 | not-this-repo | brief ids name the other workspace only |
-| R03413 | not-this-repo | brief ids name the other workspace only |
-| R03414 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03415 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03416 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03417 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03418 | not-this-repo | brief ids name the other workspace only |
-| R03419 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03420 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03421 | partial | go test ./internal/compile -run TestUnicodeOps; not a 100k-glyph catalog |
-| R03422 | not-this-repo | brief ids name the other workspace only |
-| R03423 | not-this-repo | brief ids name the other workspace only |
-| R03424 | not-this-repo | brief ids name the other workspace only |
-| R03425 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03426 | not-this-repo | brief ids name the other workspace only |
-| R03427 | not-this-repo | brief ids name the other workspace only |
-| R03428 | not-this-repo | brief ids name the other workspace only |
-| R03429 | not-this-repo | brief ids name the other workspace only |
-| R03430 | not-this-repo | brief ids name the other workspace only |
-| R03431 | not-this-repo | brief ids name the other workspace only |
-| R03432 | not-this-repo | brief ids name the other workspace only |
-| R03433 | not-this-repo | brief ids name the other workspace only |
-| R03434 | not-this-repo | brief ids name the other workspace only |
-| R03435 | not-this-repo | brief ids name the other workspace only |
-| R03436 | not-this-repo | brief ids name the other workspace only |
-| R03437 | not-this-repo | brief ids name the other workspace only |
-| R03438 | not-this-repo | brief ids name the other workspace only |
-| R03439 | not-this-repo | brief ids name the other workspace only |
-| R03440 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03441 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03442 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03443 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03444 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03445 | not-this-repo | brief ids name the other workspace only |
-| R03446 | not-this-repo | brief ids name the other workspace only |
-| R03447 | not-this-repo | brief ids name the other workspace only |
-| R03448 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03449 | not-this-repo | brief ids name the other workspace only |
-| R03450 | not-this-repo | brief ids name the other workspace only |
-| R03451 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03452 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03453 | partial | bench/msi.ps1 and ftl bench msi; not executed on a 275HX |
-| R03454 | not-this-repo | brief ids name the other workspace only |
-| R03455 | not-this-repo | brief ids name the other workspace only |
-| R03456 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03457 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03458 | done-verified | LICENSE is PolyForm Noncommercial 1.0.0; LICENSE-DOCS is CC BY-NC 4.0; commit 18d89b0 |
-| R03459 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03460 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03461 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03462 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03463 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03464 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03465 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03466 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03467 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03468 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03469 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03470 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03471 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03472 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03473 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03474 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
-| R03475 | partial | prompt-level ask recorded in docs/AUDIT_LANG.md; not one locked test |
+| R03325 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03326 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03327 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03328 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03329 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03330 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03331 | partial | The GitHub repo is public. The Z: copy was not checked from this machine. |
+| R03332 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03333 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03334 | partial | docs/SPEED.md: C backend beat C and Rust on this VM. Blood has no compiler. ASM was not in that window. |
+| R03335 | partial | ftl bench msi prints amortized ps. A single dependent op is not claimed below one clock. |
+| R03336 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03337 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03338 | partial | trit exists (TestLifeTypes). The machine is still binary. |
+| R03339 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03340 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03341 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03342 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03343 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03344 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03345 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03346 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03347 | no-requirement | comment or status question, not a build requirement |
+| R03348 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03349 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03350 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03351 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03352 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03353 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03354 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03355 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03356 | partial | Commits are on main. Stale cursor branches were not deleted. |
+| R03357 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03358 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03359 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03360 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03361 | no-requirement | comment or status question, not a build requirement |
+| R03362 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03363 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03364 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03365 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03366 | no-requirement | comment or status question, not a build requirement |
+| R03367 | no-requirement | comment or status question, not a build requirement |
+| R03368 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03369 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03370 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03371 | no-requirement | comment or status question, not a build requirement |
+| R03372 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03373 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03374 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03375 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03376 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03377 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03378 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03379 | no-requirement | comment or status question, not a build requirement |
+| R03380 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03381 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03382 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03383 | no-requirement | comment or status question, not a build requirement |
+| R03384 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03385 | no-requirement | comment or status question, not a build requirement |
+| R03386 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03387 | no-requirement | comment or status question, not a build requirement |
+| R03388 | no-requirement | comment or status question, not a build requirement |
+| R03389 | no-requirement | comment or status question, not a build requirement |
+| R03390 | partial | 13 of 28 repos are MIT. Picks 7 and 14 are tested. The rest of 'everything' is not taken. |
+| R03391 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03392 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03393 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03394 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03395 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03396 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03397 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03398 | partial | go test ./internal/compile -run TestUnicodeOps. Not a 100k glyph catalog. |
+| R03399 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03400 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03401 | partial | Health tests and fsa_feral_draw. Not a full QRNG port. |
+| R03402 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03403 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03404 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03405 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03406 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03407 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03408 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03409 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03410 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03411 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03412 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03413 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03414 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03415 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03416 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03417 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03418 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03419 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03420 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03421 | partial | This repo does not state an assigned-character total. |
+| R03422 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03423 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03424 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03425 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03426 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03427 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03428 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03429 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03430 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03431 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03432 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03433 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03434 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03435 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03436 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03437 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03438 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03439 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03440 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03441 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03442 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03443 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03444 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03445 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03446 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03447 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03448 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03449 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03450 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03451 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03452 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03453 | partial | bench/msi.ps1 exists. It was not run on a 275HX. |
+| R03454 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03455 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03456 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03457 | no-requirement | comment or status question, not a build requirement |
+| R03458 | partial | LICENSE is PolyForm Noncommercial 1.0.0 and LICENSE-DOCS is CC BY-NC 4.0. Own code is not MIT or Apache. |
+| R03459 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03460 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03461 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03462 | no-requirement | comment or status question, not a build requirement |
+| R03463 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03464 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03465 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03466 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03467 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03468 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03469 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03470 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03471 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03472 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03473 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03474 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
+| R03475 | missing | not met on ftl-lang main; second pass kept the prompt in scope |
