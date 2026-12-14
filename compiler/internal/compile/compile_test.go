@@ -205,6 +205,102 @@ func between(s, a, b string) string {
 	return s[i:j]
 }
 
+func TestRegionAndCap(t *testing.T) {
+	out := buildAndRun(t, `
+fn main() {
+    region bounded(64) {
+        var cells: [i32] = make([i32], 4);
+        cells[0] = 7;
+        println(cells[0]);
+    }
+    cap_open(10);
+    cap_narrow(4);
+    cap_spend(3);
+    println(cap_ceiling());
+    println(cap_left());
+}
+`)
+	if out != "7\n4\n1\n" {
+		t.Fatalf("got %q", out)
+	}
+}
+
+func TestRegionBudgetTrap(t *testing.T) {
+	out := buildAndRunStatus(t, `
+fn main() {
+    region bounded(8) {
+        var cells: [i32] = make([i32], 4);
+        println(cells[0]);
+    }
+}
+`, 1)
+	if !strings.Contains(out, "region budget exceeded") {
+		t.Fatalf("got %q", out)
+	}
+}
+
+func TestCapCannotWiden(t *testing.T) {
+	out := buildAndRunStatus(t, `
+fn main() {
+    cap_open(4);
+    cap_narrow(10);
+}
+`, 1)
+	if !strings.Contains(out, "cannot widen") {
+		t.Fatalf("got %q", out)
+	}
+}
+
+func TestFreeOnce(t *testing.T) {
+	_, _, err := compile.Front(`
+fn main() {
+    var xs: [i32] = make([i32], 2);
+    free(xs);
+    free(xs);
+}
+`)
+	if err == nil || !strings.Contains(err.Error(), "more than once") {
+		t.Fatal(err)
+	}
+}
+
+func TestRegionFreeRejected(t *testing.T) {
+	_, _, err := compile.Front(`
+fn main() {
+    region {
+        var xs: [i32] = make([i32], 2);
+        free(xs);
+    }
+}
+`)
+	if err == nil || !strings.Contains(err.Error(), "region") {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "note.txt")
+	src := "fn main() {\n    checkpoint(\"" + filepath.ToSlash(dest) + "\", \"hello\");\n}\n"
+	buildAndRun(t, src)
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "hello" {
+		t.Fatalf("got %q", got)
+	}
+	missing := filepath.Join(dir, "nope.txt")
+	src = "fn main() {\n    checkpoint(\"" + filepath.ToSlash(missing) + "\", \"x\");\n}\n"
+	out := buildAndRunEnv(t, src, []string{"FTL_CKPT_FAIL=rename"}, 1)
+	if !strings.Contains(out, "rename failed") {
+		t.Fatalf("got %q", out)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("destination appeared: %v", err)
+	}
+}
+
 func buildAndRun(t *testing.T, src string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -222,6 +318,33 @@ func buildAndRun(t *testing.T, src string) string {
 	out, err := run.CombinedOutput()
 	if err != nil {
 		t.Fatalf("run failed: %v\n%s", err, out)
+	}
+	return strings.ReplaceAll(string(out), "\r\n", "\n")
+}
+
+func buildAndRunStatus(t *testing.T, src string, _ int) string {
+	t.Helper()
+	return buildAndRunEnv(t, src, nil, 1)
+}
+
+func buildAndRunEnv(t *testing.T, src string, env []string, _ int) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p.ftl")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "p")
+	cmd := exec.Command("go", "run", "./cmd/ftl", "build", "-o", bin, path)
+	cmd.Dir = filepath.Join("..", "..")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build failed: %v\n%s", err, out)
+	}
+	run := exec.Command(bin)
+	run.Env = append(os.Environ(), env...)
+	out, err := run.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected a failure, got %q", out)
 	}
 	return strings.ReplaceAll(string(out), "\r\n", "\n")
 }

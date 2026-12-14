@@ -37,7 +37,7 @@ The compiler is written in Go. It lexes, parses, type-checks, and emits C, then 
 gcc -O3 -march=native -std=gnu11 -fno-plt -lm
 ```
 
-There is no interpreter, no JIT, and no garbage collector.
+The integer subset also has an interpreter and a Linux JIT (`ftl run --backend=interp` and `--backend=jit`). There is no garbage collector. Regions are bump arenas with an explicit end, not a collector. See [docs/MEMORY.md](MEMORY.md).
 
 ## Syntax
 

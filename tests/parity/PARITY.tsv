@@ -1,0 +1,6 @@
+# Backend parity. yes means that backend must return expect.
+# Gaps are listed, not skipped silently: a cell that says gap is a known miss.
+# String programs and println are C-only today, so they are not rows here.
+# Columns: file, c, interp, jit, native, expect
+add.ftl	yes	yes	yes	yes	14
+fib.ftl	yes	yes	yes	yes	55

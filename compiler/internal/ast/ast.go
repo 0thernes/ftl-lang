@@ -125,6 +125,17 @@ type Stmt interface {
 	At() Pos
 }
 
+// RegionStmt is a lexical bump arena. Budget is nil for a growable region
+// and an int expression for a hard byte cap.
+type RegionStmt struct {
+	P      Pos
+	Budget Expr
+	Body   *Block
+}
+
+func (s *RegionStmt) stmt()   {}
+func (s *RegionStmt) At() Pos { return s.P }
+
 type Block struct {
 	P     Pos
 	Stmts []Stmt

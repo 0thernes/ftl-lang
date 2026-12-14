@@ -43,6 +43,7 @@ const (
 	Packed
 	Trait
 	Impl
+	Region
 	// punctuation
 	LParen
 	RParen
@@ -85,7 +86,7 @@ var keywords = map[string]Kind{
 	"true": True, "false": False, "make": Make, "as": As,
 	"const": Const, "defer": Defer, "enum": Enum, "match": Match,
 	"import": Import, "extern": Extern, "packed": Packed,
-	"trait": Trait, "impl": Impl,
+	"trait": Trait, "impl": Impl, "region": Region,
 }
 
 // Token is one lexeme.
@@ -113,7 +114,7 @@ func (k Kind) String() string {
 		True: "true", False: "false", Make: "make", As: "as", Arrow: "->",
 		Const: "const", Defer: "defer", Enum: "enum", Match: "match",
 		Import: "import", Extern: "extern", Packed: "packed",
-		Trait: "trait", Impl: "impl",
+		Trait: "trait", Impl: "impl", Region: "region",
 		LParen: "(", RParen: ")", LBrace: "{", RBrace: "}",
 		LBrack: "[", RBrack: "]", Comma: ",", Colon: ":", Semi: ";", Dot: ".",
 		Plus: "+", Minus: "-", Star: "*", Slash: "/", Percent: "%",

@@ -21,7 +21,7 @@ make test
 
 `ftl build -o prog file.ftl` writes a native binary. `ftl build --emit-c file.ftl` prints the generated C. `ftl run file.ftl -- args` compiles and runs.
 
-The language is documented in [docs/DESIGN.md](docs/DESIGN.md). The execution bottom — one micro-op program, run by an interpreter, a JIT, or an ELF, plus the ALife L0 ledger and Philox kernel — is [docs/BOTTOM.md](docs/BOTTOM.md).
+The language is documented in [docs/DESIGN.md](docs/DESIGN.md). The execution bottom — one micro-op program, run by an interpreter, a JIT, or an ELF, plus the ALife L0 ledger and Philox kernel — is [docs/BOTTOM.md](docs/BOTTOM.md). Regions, narrow-only capabilities, and fsync checkpoints are [docs/MEMORY.md](docs/MEMORY.md).
 
 ```ftl
 fn fib(n: int) -> int {

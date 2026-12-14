@@ -269,14 +269,15 @@ func Check(f *ast.File) (info *Info, err error) {
 			Results:     map[*ast.FuncDecl]Type{},
 			Captures:    map[string][]Capture{},
 		},
-		structs:  map[string]*Struct{},
-		funcs:    map[string]*sig{},
-		methods:  map[string]map[string]*sig{},
-		enums:    map[string]*enumInfo{},
-		variants: map[string]*variantInfo{},
-		generic:  map[string]*ast.FuncDecl{},
-		impls:    map[string]map[string]bool{},
-		traits:   map[string][]string{},
+		structs:    map[string]*Struct{},
+		funcs:      map[string]*sig{},
+		methods:    map[string]map[string]*sig{},
+		enums:      map[string]*enumInfo{},
+		variants:   map[string]*variantInfo{},
+		generic:    map[string]*ast.FuncDecl{},
+		impls:      map[string]map[string]bool{},
+		traits:     map[string][]string{},
+		regionVars: map[string]bool{},
 	}
 	defer func() {
 		if r := recover(); r != nil {
@@ -320,20 +321,22 @@ type variantInfo struct {
 }
 
 type checker struct {
-	info     *Info
-	structs  map[string]*Struct
-	funcs    map[string]*sig
-	methods  map[string]map[string]*sig
-	enums    map[string]*enumInfo
-	variants map[string]*variantInfo
-	generic  map[string]*ast.FuncDecl
-	impls    map[string]map[string]bool
-	traits   map[string][]string
-	caps     []Capture
-	scope    *scope
-	fn       *ast.FuncDecl
-	letInit  bool
-	file     *ast.File
+	info        *Info
+	structs     map[string]*Struct
+	funcs       map[string]*sig
+	methods     map[string]map[string]*sig
+	enums       map[string]*enumInfo
+	variants    map[string]*variantInfo
+	generic     map[string]*ast.FuncDecl
+	impls       map[string]map[string]bool
+	traits      map[string][]string
+	regionDepth int
+	regionVars  map[string]bool
+	caps        []Capture
+	scope       *scope
+	fn          *ast.FuncDecl
+	letInit     bool
+	file        *ast.File
 }
 
 func (c *checker) err(p ast.Pos, msg string) {
@@ -553,6 +556,8 @@ func (c *checker) checkFuncScope(fn *ast.FuncDecl, atRoot bool) {
 		c.scope = root
 	}
 	c.fn = fn
+	savedRV := c.regionVars
+	c.regionVars = map[string]bool{}
 	c.push()
 	key := fn.Name
 	if fn.Receiver != nil {
@@ -572,6 +577,8 @@ func (c *checker) checkFuncScope(fn *ast.FuncDecl, atRoot bool) {
 		pi++
 	}
 	c.checkBlock(fn.Body)
+	c.freeOnce(fn.Body)
+	c.regionVars = savedRV
 	c.pop()
 	c.scope = saved
 	c.fn = savedFn
@@ -605,6 +612,11 @@ func (c *checker) checkStmt(s ast.Stmt) {
 		}
 		c.define(s.P, s.Name, typ, s.Mut)
 		c.info.Lets[s] = typ
+		if c.regionDepth > 0 {
+			if _, ok := s.Value.(*ast.MakeExpr); ok {
+				c.regionVars[s.Name] = true
+			}
+		}
 	case *ast.AssignStmt:
 		c.assign(s)
 	case *ast.IfStmt:
@@ -658,12 +670,25 @@ func (c *checker) checkStmt(s ast.Stmt) {
 		got := c.expr(s.Value)
 		c.adapt(s.Value.At(), got, want)
 		c.note(s.Value, want, got.Const)
+		if c.regionDepth > 0 && (isSlice(want) || isRaw(want)) {
+			c.err(s.P, "cannot return memory that belongs to a region")
+		}
 	case *ast.ExprStmt:
 		c.expr(s.X)
 	case *ast.DeferStmt:
 		c.checkStmt(s.Body)
 	case *ast.MatchStmt:
 		c.checkMatch(s)
+	case *ast.RegionStmt:
+		if s.Budget != nil {
+			b := c.expr(s.Budget)
+			if _, ok := c.adaptOK(b, tInt); !ok {
+				c.err(s.Budget.At(), "region budget must be int")
+			}
+		}
+		c.regionDepth++
+		c.checkBlock(s.Body)
+		c.regionDepth--
 	default:
 		c.err(s.At(), "unknown statement")
 	}
@@ -1095,6 +1120,31 @@ func (c *checker) builtin(e *ast.Call) Typed {
 		if !isSlice(t.T) && !isRaw(t.T) {
 			c.err(e.Args[0].At(), "free expects an array or rawptr")
 		}
+		if id, ok := e.Args[0].(*ast.Ident); ok && c.regionVars[id.Name] {
+			c.err(e.P, "region memory is released when the region ends")
+		}
+		return c.put(e, tVoid, nil)
+	case "region_left":
+		if len(e.Args) != 0 {
+			c.err(e.P, "region_left expects no arguments")
+		}
+		return c.put(e, tInt, nil)
+	case "region_fit":
+		c.wantArgs(e, tInt)
+		return c.put(e, tBool, nil)
+	case "cap_open", "cap_narrow", "cap_spend":
+		c.wantArgs(e, tInt)
+		return c.put(e, tVoid, nil)
+	case "cap_left", "cap_ceiling":
+		if len(e.Args) != 0 {
+			c.err(e.P, e.Func+" expects no arguments")
+		}
+		return c.put(e, tInt, nil)
+	case "checkpoint":
+		if len(e.Args) != 2 {
+			c.err(e.P, "checkpoint expects a path and a string")
+		}
+		c.wantArgs(e, tStr, tStr)
 		return c.put(e, tVoid, nil)
 	case "fail":
 		c.wantArgs(e, tStr)
@@ -1415,6 +1465,9 @@ var builtins = map[string]bool{
 	"thread_spawn": true, "thread_join": true,
 	"chan_new": true, "chan_send": true, "chan_recv": true,
 	"alloc_raw": true, "free_raw": true, "store_u8": true, "load_u8": true,
+	"region_left": true, "region_fit": true,
+	"cap_open": true, "cap_narrow": true, "cap_spend": true, "cap_left": true, "cap_ceiling": true,
+	"checkpoint": true,
 }
 
 func (c *checker) checkMatch(s *ast.MatchStmt) {

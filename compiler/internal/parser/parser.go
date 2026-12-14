@@ -399,6 +399,8 @@ func (p *parser) parseStmt() ast.Stmt {
 		return p.parseDefer()
 	case lexer.Match:
 		return p.parseMatch()
+	case lexer.Region:
+		return p.parseRegion()
 	default:
 		e := p.parseExpr()
 		if p.peek().Kind == lexer.Assign {
@@ -452,6 +454,19 @@ func (p *parser) parseIf() ast.Stmt {
 		}
 	}
 	return &ast.IfStmt{P: pos(kw), Cond: cond, Then: then, Else: els}
+}
+
+func (p *parser) parseRegion() ast.Stmt {
+	kw := p.want(lexer.Region)
+	var budget ast.Expr
+	if p.peek().Kind == lexer.Ident && p.peek().Lit == "bounded" {
+		p.bump()
+		p.want(lexer.LParen)
+		budget = p.parseExpr()
+		p.want(lexer.RParen)
+	}
+	body := p.parseBlock()
+	return &ast.RegionStmt{P: pos(kw), Budget: budget, Body: body}
 }
 
 func (p *parser) parseWhile() ast.Stmt {

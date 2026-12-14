@@ -299,6 +299,113 @@ func (p *buf) shlRaxImm(n byte) {
 	p.u8(n)
 }
 
+func (p *buf) shlRegImm(reg int, n byte) {
+	p.u8(rex(true, 0, reg))
+	p.u8(0xc1)
+	p.u8(0xe0 | byte(reg&7))
+	p.u8(n)
+}
+
+func (p *buf) movRaxAtRsp() { // mov rax, [rsp]
+	p.u8(0x48)
+	p.u8(0x8b)
+	p.u8(0x04)
+	p.u8(0x24)
+}
+
+func (p *buf) leaRdxRsp8() { // lea rdx, [rsp+8]
+	p.u8(0x48)
+	p.u8(0x8d)
+	p.u8(0x54)
+	p.u8(0x24)
+	p.u8(0x08)
+}
+
+func (p *buf) movAtRcxRax() { // mov [rcx], rax
+	p.u8(0x48)
+	p.u8(0x89)
+	p.u8(0x01)
+}
+
+func (p *buf) movRaxAtRcx() { // mov rax, [rcx]
+	p.u8(0x48)
+	p.u8(0x8b)
+	p.u8(0x01)
+}
+
+func (p *buf) movRaxAtR10() { // mov rax, [r10]
+	p.u8(0x49)
+	p.u8(0x8b)
+	p.u8(0x02)
+}
+
+func (p *buf) movRdxAtR10Disp(d byte) { // mov rdx, [r10+d]
+	p.u8(0x49)
+	p.u8(0x8b)
+	p.u8(0x52)
+	p.u8(d)
+}
+
+func (p *buf) movAtR10Reg(reg int) { // mov [r10], reg
+	p.u8(rex(true, reg, r10))
+	p.u8(0x89)
+	p.u8(0x02 | byte((reg&7)<<3))
+}
+
+func (p *buf) movAtR10DispReg(d byte, reg int) { // mov [r10+d], reg
+	p.u8(rex(true, reg, r10))
+	p.u8(0x89)
+	p.u8(0x42 | byte((reg&7)<<3))
+	p.u8(d)
+}
+
+func (p *buf) movRdiAtRcxR8() { // mov rdi, [rcx+r8*8]
+	p.u8(0x48)
+	p.u8(0x8b)
+	p.u8(0x3c)
+	p.u8(0xc1)
+}
+
+func (p *buf) cmpByteRdiRaxImm(v byte) { // cmp byte [rdi+rax], imm
+	p.u8(0x80)
+	p.u8(0x3c)
+	p.u8(0x07)
+	p.u8(v)
+}
+
+func (p *buf) movDlAtRdiRax() { // mov dl, [rdi+rax]
+	p.u8(0x8a)
+	p.u8(0x14)
+	p.u8(0x07)
+}
+
+func (p *buf) movAtR10RaxDl() { // mov [r10+rax], dl
+	p.u8(0x41)
+	p.u8(0x88)
+	p.u8(0x14)
+	p.u8(0x02)
+}
+
+func (p *buf) movzxEaxAtRdiRax() { // movzx eax, byte [rdi+rax]
+	p.u8(0x0f)
+	p.u8(0xb6)
+	p.u8(0x04)
+	p.u8(0x07)
+}
+
+func (p *buf) movByteAtRcx(v byte) { // mov byte [rcx], imm
+	p.u8(0xc6)
+	p.u8(0x01)
+	p.u8(v)
+}
+
+func (p *buf) movByteAtRdiRax(v byte) { // mov byte [rdi+rax], imm
+	p.u8(0xc6)
+	p.u8(0x04)
+	p.u8(0x07)
+	p.u8(v)
+}
+
 func (p *buf) shlRaxCl() {
 	p.u8(0x48)
 	p.u8(0xd3)

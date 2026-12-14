@@ -33,16 +33,17 @@ type gen struct {
 	ind  int
 	tmp  int
 
-	fn      *ast.FuncDecl
-	nonneg  map[string]bool
-	collLen map[string]sym
-	lens    map[string]sym
-	ranges  []loopRange
-	extras  map[string]string
-	defers    [][]ast.Stmt
-	debug     bool
-	captured  map[string]bool
-	capFn     string
+	fn       *ast.FuncDecl
+	region   int
+	nonneg   map[string]bool
+	collLen  map[string]sym
+	lens     map[string]sym
+	ranges   []loopRange
+	extras   map[string]string
+	defers   [][]ast.Stmt
+	debug    bool
+	captured map[string]bool
+	capFn    string
 }
 
 type symKind int
@@ -66,6 +67,7 @@ type loopRange struct {
 
 func (g *gen) emitPrelude() {
 	g.b.WriteString(prelude)
+	g.b.WriteString(regionPrelude)
 	g.b.WriteByte('\n')
 }
 
@@ -199,6 +201,7 @@ func (g *gen) emitFunc(fn *ast.FuncDecl) {
 		return
 	}
 	g.fn = fn
+	g.region = 0
 	g.captured = nil
 	g.capFn = ""
 	if caps := g.info.Captures[fn.Name]; len(caps) > 0 {
@@ -319,18 +322,36 @@ func (g *gen) stmt(s ast.Stmt) {
 		g.matchStmt(s)
 	case *ast.DeferStmt:
 		g.defers[len(g.defers)-1] = append(g.defers[len(g.defers)-1], s.Body)
+	case *ast.RegionStmt:
+		budget := "0"
+		if s.Budget != nil {
+			budget = g.expr(s.Budget)
+		}
+		g.line("ftl_region_enter(%s);", budget)
+		g.region++
+		g.block(s.Body)
+		g.region--
+		g.line("ftl_region_leave();")
+	}
+}
+
+func (g *gen) leaveRegions() {
+	for i := 0; i < g.region; i++ {
+		g.line("ftl_region_leave();")
 	}
 }
 
 func (g *gen) emitReturn(v ast.Expr) {
 	if v == nil {
 		g.runAllDefers()
+		g.leaveRegions()
 		g.line("return;")
 		return
 	}
 	tmp := g.fresh()
 	g.line("%s %s = %s;", g.ctype(g.typ(v)), tmp, g.expr(v))
 	g.runAllDefers()
+	g.leaveRegions()
 	g.line("return %s;", tmp)
 }
 
@@ -440,6 +461,12 @@ func (g *gen) make(name string, typ check.Type, m *ast.MakeExpr, stack bool) {
 	n := g.fresh()
 	g.line("int64_t %s = ftl_len(%s);", n, g.expr(m.Len))
 	elem := g.ctype(sl.Elem)
+	if g.region > 0 {
+		mem := g.fresh()
+		g.line("%s *%s = (%s *)ftl_region_alloc(%s, sizeof(%s));", elem, mem, elem, n, elem)
+		g.line("%s %s = { %s, %s };", g.ctype(typ), name, mem, n)
+		return
+	}
 	if stack {
 		mem := g.fresh()
 		g.line("%s %s[%s > 0 ? %s : 1];", elem, mem, n, n)
@@ -732,6 +759,22 @@ func (g *gen) call(e *ast.Call) string {
 			return fmt.Sprintf("free((%s).ptr)", g.expr(e.Args[0]))
 		}
 		return fmt.Sprintf("free(%s)", g.expr(e.Args[0]))
+	case "region_left":
+		return "ftl_region_left()"
+	case "region_fit":
+		return fmt.Sprintf("ftl_region_fit(%s)", g.expr(e.Args[0]))
+	case "cap_open":
+		return fmt.Sprintf("ftl_cap_open(%s)", g.expr(e.Args[0]))
+	case "cap_narrow":
+		return fmt.Sprintf("ftl_cap_narrow(%s)", g.expr(e.Args[0]))
+	case "cap_spend":
+		return fmt.Sprintf("ftl_cap_spend(%s)", g.expr(e.Args[0]))
+	case "cap_left":
+		return "ftl_cap_left()"
+	case "cap_ceiling":
+		return "ftl_cap_ceiling()"
+	case "checkpoint":
+		return fmt.Sprintf("ftl_checkpoint(%s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]))
 	case "fail":
 		return fmt.Sprintf("ftl_fail(%s)", g.expr(e.Args[0]))
 	case "popcount":

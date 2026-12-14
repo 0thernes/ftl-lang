@@ -19,8 +19,10 @@ func Compile(f *ast.File, info *check.Info) ([]byte, error) {
 	}
 	p := newBuf()
 	c := &comp{f: f, info: info, p: p, slot: map[string]int{}, dataLab: map[string]int{}}
+	c.emitGlobals()
 	c.emitStart()
 	c.emitRuntime()
+	c.emitHarness()
 	for _, fn := range f.Funcs {
 		if fn.Body == nil || fn.Extern || len(fn.TypeParams) > 0 {
 			continue
@@ -92,10 +94,27 @@ func (c *comp) isPairExpr(e ast.Expr) bool {
 	return c.isPairType(tv.T)
 }
 
+func (c *comp) emitGlobals() {
+	// Process argc/argv captured in _start. Two qwords, little-endian.
+	c.dataLab["g_argc"] = len(c.data)
+	c.data = append(c.data, make([]byte, 16)...)
+	c.dataLab["g_argv"] = c.dataLab["g_argc"] + 8
+}
+
 func (c *comp) emitStart() {
 	c.p.label("_start")
+	// Linux entry: [rsp] = argc, [rsp+8] = argv[0].
+	c.p.movRaxAtRsp()
+	c.p.leaRdxRsp8()
+	c.p.movRegLabel(rcx, "g_argc")
+	c.p.movAtRcxRax()
+	c.p.movRegLabel(rcx, "g_argv")
+	c.p.movRegReg(rax, rdx)
+	c.p.movAtRcxRax()
 	c.p.call("fn_main")
-	c.p.xorRR(rdi, rdi)
+	// main's value is the process status, so the parity manifest can
+	// compare C, the interpreter, the JIT, and this ELF.
+	c.p.movRegReg(rdi, rax)
 	c.p.movRegImm(rax, 60)
 	c.p.syscall()
 }
@@ -483,13 +502,15 @@ func (c *comp) evalIndex(e *ast.Index) {
 		}
 	}
 	if elem == 16 {
-		c.p.shlRaxImm(4) // index * 16, but index is in rcx and rax was base. redo.
-	}
-	c.p.movRaxIdx()
-	if elem == 16 {
-		// also load len at +8. The scaled index above was wrong. Handled below if needed.
+		// {ptr, len} pairs are 16 bytes. Index is in rcx, base was in r10.
+		c.p.shlRegImm(rcx, 4)
+		c.p.addRR(r10, rcx)
+		c.p.movRaxAtR10()
+		c.p.movRdxAtR10Disp(8)
+		return
 	}
 	_ = r11
+	c.p.movRaxIdx()
 }
 
 func (c *comp) evalBinary(e *ast.Binary) {
@@ -581,9 +602,61 @@ func (c *comp) evalCall(e *ast.Call) {
 	}
 	switch e.Func {
 	case "println", "print":
+		if tv, ok := c.info.Exprs[e.Args[0]]; ok && tv.T.String() == "str" {
+			c.eval(e.Args[0])
+			c.p.movRegReg(rdi, rax)
+			c.p.movRegReg(rsi, rdx)
+			c.p.call("rt_write")
+			if e.Func == "println" {
+				c.p.call("rt_nl")
+			}
+			return
+		}
 		c.eval(e.Args[0])
 		c.p.movRegReg(rdi, rax)
 		c.p.call("rt_println")
+		return
+	case "args":
+		c.p.call("rt_args")
+		return
+	case "read_file":
+		c.eval(e.Args[0])
+		c.p.movRegReg(rdi, rax)
+		c.p.movRegReg(rsi, rdx)
+		c.p.call("rt_read_file")
+		return
+	case "split_lines":
+		c.eval(e.Args[0])
+		c.p.movRegReg(rdi, rax)
+		c.p.movRegReg(rsi, rdx)
+		c.p.call("rt_split_lines")
+		return
+	case "parse_int":
+		c.eval(e.Args[0])
+		c.p.movRegReg(rdi, rax)
+		c.p.movRegReg(rsi, rdx)
+		c.p.call("rt_parse_int")
+		return
+	case "report":
+		// samples ptr, count, checksum. Pairs and ints are evaluated right to left into temps.
+		type passed struct {
+			pair bool
+			slot string
+		}
+		var ps []passed
+		for _, a := range e.Args {
+			c.eval(a)
+			s := c.allocTemp()
+			c.store(s, c.isPairExpr(a))
+			ps = append(ps, passed{c.isPairExpr(a), s})
+		}
+		c.load(ps[0].slot, true)
+		c.p.movRegReg(rdi, rax)
+		c.load(ps[1].slot, false)
+		c.p.movRegReg(rsi, rax)
+		c.load(ps[2].slot, false)
+		c.p.movRegReg(rdx, rax)
+		c.p.call("rt_report")
 		return
 	case "clock_ns":
 		c.p.call("rt_clock")
@@ -613,10 +686,15 @@ func (c *comp) evalCall(e *ast.Call) {
 		ri := 0
 		for _, p := range ps {
 			c.load(p.slot, p.pair)
+			// A pair lives in rax/rdx. The destination may be rdx itself,
+			// so park the length before the pointer move.
+			if p.pair {
+				c.p.movRegReg(r11, rdx)
+			}
 			c.p.movRegReg(regs[ri], rax)
 			ri++
 			if p.pair {
-				c.p.movRegReg(regs[ri], rdx)
+				c.p.movRegReg(regs[ri], r11)
 				ri++
 			}
 		}
@@ -725,7 +803,9 @@ func elfImage(blob []byte) []byte {
 	// program header
 	ph := img[64:]
 	binary.LittleEndian.PutUint32(ph[0:], 1) // PT_LOAD
-	binary.LittleEndian.PutUint32(ph[4:], 5) // PF_R|PF_X
+	// R|W|X. One LOAD holds code and the small data the runtime writes
+	// (argc/argv). This is not a W^X split; the writer does not emit two segments.
+	binary.LittleEndian.PutUint32(ph[4:], 7)
 	binary.LittleEndian.PutUint64(ph[8:], 0)
 	binary.LittleEndian.PutUint64(ph[16:], vaddr)
 	binary.LittleEndian.PutUint64(ph[24:], vaddr)
