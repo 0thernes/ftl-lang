@@ -21,6 +21,7 @@ jobs:
         uses: egor-tensin/setup-mingw@v2
         with:
           platform: x64
+          static: false
       - name: Unit and example tests
         shell: bash
         run: |
