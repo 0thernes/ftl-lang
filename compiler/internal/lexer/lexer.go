@@ -78,6 +78,7 @@ const (
 	Pipe
 	Caret
 	Tilde
+	At
 )
 
 var keywords = map[string]Kind{
@@ -121,6 +122,7 @@ func (k Kind) String() string {
 		Assign: "=", Eq: "==", NotEq: "!=", Lt: "<", LtEq: "<=", Gt: ">", GtEq: ">=",
 		And: "&&", Or: "||", Not: "!", DotDot: "..",
 		ColonColon: "::", Shl: "<<", Shr: ">>", Amp: "&", Pipe: "|", Caret: "^", Tilde: "~",
+		At: "@",
 	}
 	if int(k) < len(names) && names[k] != "" {
 		return names[k]
@@ -344,10 +346,17 @@ func (l *lexer) next() (Token, error) {
 	case '~':
 		l.bump()
 		return l.simple(Tilde), nil
+	case '@':
+		l.bump()
+		return l.simple(At), nil
 	case '"':
 		return l.string()
 	case '\'':
 		return l.char()
+	}
+	if k, ok := unicodeOps[r]; ok {
+		l.bump()
+		return l.simple(k), nil
 	}
 	if unicode.IsDigit(r) {
 		return l.number()
@@ -359,16 +368,38 @@ func (l *lexer) next() (Token, error) {
 	return Token{}, l.err(fmt.Sprintf("unexpected character %q", r))
 }
 
+// unicodeOps are single-codepoint spellings of the ASCII operators.
+// The formatter prints the ASCII form.
+var unicodeOps = map[rune]Kind{
+	'×': Star, '⋅': Star, '∙': Star, '＋': Plus,
+	'÷': Slash, '−': Minus,
+	'≤': LtEq, '≥': GtEq, '≠': NotEq, '≡': Eq,
+	'→': Arrow, '∧': And, '∨': Or, '¬': Not,
+	'«': Shl, '»': Shr, '…': DotDot,
+}
+
 func (l *lexer) simple(k Kind) Token {
 	return Token{Kind: k, Line: l.startLine, Col: l.startCol}
 }
 
 func isIdentStart(r rune) bool {
-	return unicode.IsLetter(r) || r == '_'
+	if r == '_' || unicode.IsLetter(r) {
+		return true
+	}
+	if unicode.IsDigit(r) || unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Mc, r) {
+		return false
+	}
+	return r >= 128 && !unicode.IsSpace(r) && !unicode.IsControl(r)
 }
 
 func isIdentCont(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+	if r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) {
+		return true
+	}
+	if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Mc, r) || unicode.Is(unicode.Pc, r) {
+		return true
+	}
+	return r >= 128 && !unicode.IsSpace(r) && !unicode.IsControl(r)
 }
 
 func (l *lexer) ident() (Token, error) {

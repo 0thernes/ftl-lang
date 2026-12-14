@@ -272,12 +272,31 @@ func (p *parser) parseFunc() *ast.FuncDecl {
 		p.bump()
 		result = p.parseType()
 	}
+	var hasEnergy bool
+	var energy int64
+	swap := false
+	for p.peek().Kind == lexer.At {
+		p.bump()
+		ann := p.want(lexer.Ident)
+		switch ann.Lit {
+		case "energy":
+			p.want(lexer.LParen)
+			n := p.want(lexer.Int)
+			p.want(lexer.RParen)
+			hasEnergy = true
+			energy = n.Val
+		case "swap":
+			swap = true
+		default:
+			p.fail(ann, "unknown annotation @"+ann.Lit)
+		}
+	}
 	if ext {
 		p.want(lexer.Semi)
-		return &ast.FuncDecl{P: pos(kw), Name: name.Lit, TypeParams: tparams, Bounds: bounds, Receiver: recv, Params: params, Result: result, Extern: true}
+		return &ast.FuncDecl{P: pos(kw), Name: name.Lit, TypeParams: tparams, Bounds: bounds, Receiver: recv, Params: params, Result: result, Extern: true, HasEnergy: hasEnergy, Energy: energy, Swap: swap}
 	}
 	body := p.parseBlock()
-	return &ast.FuncDecl{P: pos(kw), Name: name.Lit, TypeParams: tparams, Bounds: bounds, Receiver: recv, Params: params, Result: result, Body: body}
+	return &ast.FuncDecl{P: pos(kw), Name: name.Lit, TypeParams: tparams, Bounds: bounds, Receiver: recv, Params: params, Result: result, Body: body, HasEnergy: hasEnergy, Energy: energy, Swap: swap}
 }
 
 func (p *parser) parseType() ast.TypeExpr {

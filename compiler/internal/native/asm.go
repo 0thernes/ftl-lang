@@ -299,6 +299,13 @@ func (p *buf) shlRaxImm(n byte) {
 	p.u8(n)
 }
 
+func (p *buf) shrRaxImm(n byte) {
+	p.u8(0x48)
+	p.u8(0xc1)
+	p.u8(0xe8)
+	p.u8(n)
+}
+
 func (p *buf) shlRegImm(reg int, n byte) {
 	p.u8(rex(true, 0, reg))
 	p.u8(0xc1)
@@ -360,7 +367,7 @@ func (p *buf) movAtR10DispReg(d byte, reg int) { // mov [r10+d], reg
 }
 
 func (p *buf) movRdiAtRcxR8() { // mov rdi, [rcx+r8*8]
-	p.u8(0x48)
+	p.u8(0x4a) // REX.W + REX.X so the SIB index is r8
 	p.u8(0x8b)
 	p.u8(0x3c)
 	p.u8(0xc1)
@@ -385,6 +392,10 @@ func (p *buf) movAtR10RaxDl() { // mov [r10+rax], dl
 	p.u8(0x14)
 	p.u8(0x02)
 }
+
+func (p *buf) cmpAlImm(v byte) { p.u8(0x3c); p.u8(v) }
+
+func (p *buf) subAlImm(v byte) { p.u8(0x2c); p.u8(v) }
 
 func (p *buf) movzxEaxAtRdiRax() { // movzx eax, byte [rdi+rax]
 	p.u8(0x0f)

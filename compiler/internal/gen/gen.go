@@ -68,6 +68,9 @@ type loopRange struct {
 func (g *gen) emitPrelude() {
 	g.b.WriteString(prelude)
 	g.b.WriteString(regionPrelude)
+	g.b.WriteString(positPrelude)
+	g.b.WriteString(lifePrelude)
+	g.b.WriteString(simdPrelude)
 	g.b.WriteByte('\n')
 }
 
@@ -124,6 +127,9 @@ func (g *gen) emitProtos() {
 			continue
 		}
 		fmt.Fprintf(&g.b, "%s;\n", g.signature(fn))
+		if fn.Swap && fn.Body != nil {
+			fmt.Fprintf(&g.b, "%s;\n", g.slotDecl(fn))
+		}
 	}
 	g.b.WriteByte('\n')
 }
@@ -193,7 +199,28 @@ func (g *gen) signature(fn *ast.FuncDecl) string {
 		kw = "extern"
 		name = fn.Name
 	}
+	if fn.Swap && !fn.Extern {
+		name = "ftlu_" + fname(fn) + "_impl"
+	}
 	return fmt.Sprintf("%s %s %s(%s)", kw, ret, name, strings.Join(params, ", "))
+}
+
+func (g *gen) slotDecl(fn *ast.FuncDecl) string {
+	ret := g.ctype(g.info.Results[fn])
+	var params []string
+	idx := 0
+	if fn.Receiver != nil {
+		params = append(params, g.ctype(g.info.Params[fn][0]))
+		idx = 1
+	}
+	for range fn.Params {
+		params = append(params, g.ctype(g.info.Params[fn][idx]))
+		idx++
+	}
+	if len(params) == 0 {
+		params = []string{"void"}
+	}
+	return fmt.Sprintf("static %s (*ftl_slot_%s)(%s)", ret, fname(fn), strings.Join(params, ", "))
 }
 
 func (g *gen) emitFunc(fn *ast.FuncDecl) {
@@ -218,6 +245,9 @@ func (g *gen) emitFunc(fn *ast.FuncDecl) {
 	g.analyze(fn)
 	fmt.Fprintf(&g.b, "%s {\n", g.signature(fn))
 	g.ind = 1
+	if fn.HasEnergy {
+		g.line("ftl_energy_charge(%d);", fn.Energy)
+	}
 	g.block(fn.Body)
 	switch g.info.Results[fn].String() {
 	case "int", "i32", "i8", "i16", "u8", "u16", "u32", "u64", "bool", "f32", "f64":
@@ -237,6 +267,11 @@ func (g *gen) emitMain() {
 	g.b.WriteString("    }\n")
 	g.b.WriteString("    ftl_argv_slice.ptr = ftl_argv_buf;\n")
 	g.b.WriteString("    ftl_argv_slice.len = argc;\n")
+	for _, fn := range g.f.Funcs {
+		if fn.Swap && fn.Body != nil {
+			fmt.Fprintf(&g.b, "    ftl_slot_%s = ftlu_%s_impl;\n", fname(fn), fname(fn))
+		}
+	}
 	if g.info.Results[main].String() != "void" {
 		g.b.WriteString("    return (int)ftlu_main();\n")
 	} else {
@@ -509,10 +544,19 @@ func (g *gen) expr(e ast.Expr) string {
 		}
 		return "v_" + e.Name
 	case *ast.IntLit:
+		s := fmt.Sprintf("%d", e.Val)
 		if e.Val > 2147483647 || e.Val < -2147483648 {
-			return fmt.Sprintf("%dLL", e.Val)
+			s = fmt.Sprintf("%dLL", e.Val)
 		}
-		return fmt.Sprintf("%d", e.Val)
+		switch g.typeName(e) {
+		case "trit":
+			return fmt.Sprintf("ftl_trit_clamp(%s)", s)
+		case "posit16":
+			return fmt.Sprintf("ftl_posit16_from_i32((int32_t)(%s))", s)
+		case "q16":
+			return fmt.Sprintf("ftl_q16_from_i64(%s)", s)
+		}
+		return s
 	case *ast.StrLit:
 		return fmt.Sprintf("((FtlStr){%s, %d})", quote(e.Val), len(e.Val))
 	case *ast.BoolLit:
@@ -521,10 +565,27 @@ func (g *gen) expr(e ast.Expr) string {
 		}
 		return "false"
 	case *ast.FloatLit:
-		return fmt.Sprintf("%.17g", e.Val)
+		s := fmt.Sprintf("%.17g", e.Val)
+		switch g.typeName(e) {
+		case "posit16":
+			return fmt.Sprintf("ftl_posit16_from_f64(%s)", s)
+		case "q16":
+			return fmt.Sprintf("ftl_q16_from_f64(%s)", s)
+		}
+		return s
 	case *ast.CharLit:
 		return fmt.Sprintf("((uint8_t)%d)", e.Val)
 	case *ast.Unary:
+		if e.Op == "-" {
+			switch g.typeName(e.X) {
+			case "trit":
+				return fmt.Sprintf("ftl_trit_neg(%s)", g.expr(e.X))
+			case "posit16":
+				return fmt.Sprintf("ftl_posit16_neg(%s)", g.expr(e.X))
+			case "q16":
+				return fmt.Sprintf("ftl_qneg(%s)", g.expr(e.X))
+			}
+		}
 		return fmt.Sprintf("(%s%s)", e.Op, g.expr(e.X))
 	case *ast.Binary:
 		return g.binary(e)
@@ -551,7 +612,7 @@ func (g *gen) expr(e ast.Expr) string {
 		}
 		return fmt.Sprintf("ftlu_%s(%s)", e.Name, strings.Join(args, ", "))
 	case *ast.Cast:
-		return fmt.Sprintf("((%s)(%s))", g.ctype(g.typ(e)), g.expr(e.X))
+		return g.cast(e)
 	case *ast.Call:
 		return g.call(e)
 	case *ast.Index:
@@ -575,6 +636,9 @@ func (g *gen) field(e *ast.FieldExpr) string {
 func (g *gen) binary(e *ast.Binary) string {
 	l := g.expr(e.L)
 	r := g.expr(e.R)
+	if s := g.lifeBinary(e, l, r); s != "" {
+		return s
+	}
 	ts := g.typ(e).String()
 	if !g.debug && (e.Op == "+" || e.Op == "-" || e.Op == "*") && integralName(ts) {
 		return fmt.Sprintf("((%s)((%s)(%s) %s (%s)(%s)))", cSigned(ts), cUnsigned(ts), l, e.Op, cUnsigned(ts), r)
@@ -775,6 +839,41 @@ func (g *gen) call(e *ast.Call) string {
 		return "ftl_cap_ceiling()"
 	case "checkpoint":
 		return fmt.Sprintf("ftl_checkpoint(%s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]))
+	case "dot_i8":
+		return fmt.Sprintf("ftl_dot_i8(%s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]))
+	case "dot_i8_isa":
+		return fmt.Sprintf("ftl_dot_i8_isa(%s, %s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]), g.expr(e.Args[2]))
+	case "dot_i8_threads":
+		return fmt.Sprintf("ftl_dot_i8_threads(%s, %s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]), g.expr(e.Args[2]))
+	case "cpu_count":
+		return "ftl_cpu_count()"
+	case "genome":
+		return fmt.Sprintf("ftl_genome_from_str(%s)", g.expr(e.Args[0]))
+	case "mutate":
+		return fmt.Sprintf("ftl_mutate(%s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]))
+	case "crossover":
+		return fmt.Sprintf("ftl_crossover(%s, %s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]), g.expr(e.Args[2]))
+	case "genome_bit":
+		return fmt.Sprintf("ftl_genome_bit(%s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]))
+	case "philox":
+		args := make([]string, len(e.Args))
+		for i, a := range e.Args {
+			args[i] = "(uint32_t)(" + g.expr(a) + ")"
+		}
+		return "((int64_t)ftl_philox_u32(" + strings.Join(args, ", ") + "))"
+	case "entropy":
+		return "ftl_entropy()"
+	case "energy_limit":
+		return fmt.Sprintf("ftl_energy_limit(%s)", g.expr(e.Args[0]))
+	case "energy_left":
+		return "ftl_energy_read()"
+	case "swap":
+		a := e.Args[0].(*ast.Ident).Name
+		b := e.Args[1].(*ast.Ident).Name
+		return fmt.Sprintf("(__atomic_store_n(&ftl_slot_%s, ftlu_%s_impl, __ATOMIC_SEQ_CST), 0)", a, b)
+	case "substrate":
+		return fmt.Sprintf("({ FtlSubResult _sr = ftl_substrate_call(%s, %s, %s, %s, %s); (FtlTup_int_int){_sr.status, _sr.result}; })",
+			g.expr(e.Args[0]), g.expr(e.Args[1]), g.expr(e.Args[2]), g.expr(e.Args[3]), g.expr(e.Args[4]))
 	case "fail":
 		return fmt.Sprintf("ftl_fail(%s)", g.expr(e.Args[0]))
 	case "popcount":
@@ -840,6 +939,10 @@ func (g *gen) callName(name string) string {
 		if fn.Name == name && fn.Extern {
 			return name
 		}
+		if fn.Name == name && fn.Swap {
+			slot := "ftl_slot_" + fname(fn)
+			return "((__typeof__(" + slot + "))__atomic_load_n(&" + slot + ", __ATOMIC_ACQUIRE))"
+		}
 	}
 	return "ftlu_" + name
 }
@@ -871,9 +974,15 @@ func (g *gen) printCall(e *ast.Call) string {
 	case "u8", "u16", "u32", "u64":
 		name = "u64"
 		expr = "(uint64_t)(" + arg + ")"
-	case "i8", "i16", "i32", "int", "i64":
+	case "i8", "i16", "i32", "int", "i64", "trit":
 		name = "int"
 		expr = "(int64_t)(" + arg + ")"
+	case "posit16":
+		return fmt.Sprintf("ftl_println_posit(%s)", arg)
+	case "q16":
+		return fmt.Sprintf("ftl_println_q16(%s)", arg)
+	case "genome":
+		return fmt.Sprintf("ftl_println_genome(%s)", arg)
 	}
 	if e.Func == "print" {
 		return fmt.Sprintf("ftl_print_%s(%s)", name, expr)
@@ -917,6 +1026,14 @@ func (g *gen) ctype(t check.Type) string {
 			return "void*"
 		case "vec4i32":
 			return "FtlV4"
+		case "trit":
+			return "int8_t"
+		case "posit16":
+			return "uint16_t"
+		case "q16":
+			return "int32_t"
+		case "genome":
+			return "FtlGenome"
 		case "void":
 			return "void"
 		}
@@ -978,7 +1095,9 @@ func (g *gen) sliceName(elem check.Type) string {
 		return "FtlSlice_bool"
 	case "str":
 		return "FtlSlice_str"
-	case "i8", "i16", "u8", "u16", "u32", "u64", "f32", "f64":
+	case "i8":
+		return "FtlSlice_i8"
+	case "i16", "u8", "u16", "u32", "u64", "f32", "f64":
 		// fall through to the generated typedef
 	}
 	name := "FtlSlice_" + strings.ReplaceAll(elem.String(), " ", "_")

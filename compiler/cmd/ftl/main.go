@@ -142,8 +142,14 @@ func build(cmd string, args []string) error {
 			return nil
 		}
 	}
-	if backend == "native" {
-		img, err := native.Compile(file, info)
+	if backend == "native" || backend == "pe" {
+		var img []byte
+		var err error
+		if backend == "pe" {
+			img, err = native.CompilePE(file, info)
+		} else {
+			img, err = native.Compile(file, info)
+		}
 		if err != nil {
 			return err
 		}

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -205,6 +206,136 @@ func between(s, a, b string) string {
 	return s[i:j]
 }
 
+func TestNativeLevenshteinChecksum(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("native ELF")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "lev")
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "examples", "levenshtein.ftl")
+	words := filepath.Join(root, "bench", "testdata", "levenshtein-words.txt")
+	cmd := exec.Command("go", "run", "./cmd/ftl", "build", "--backend=native", "-o", bin, src)
+	cmd.Dir = filepath.Join(root, "compiler")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	run := exec.Command(bin, "50", "0", words)
+	out, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	line := strings.TrimSpace(string(out))
+	fields := strings.Split(line, ",")
+	if len(fields) != 6 || fields[5] != "554324" {
+		t.Fatalf("got %q", line)
+	}
+}
+
+func TestLifeTypes(t *testing.T) {
+	out := buildAndRun(t, `
+fn tick() -> int @swap @energy(1) { return 1; }
+fn tick2() -> int @swap @energy(1) { return 2; }
+fn main() {
+    let t: trit = 1;
+    println(t * -1);
+    println(1 + 1 as trit);
+    let p: posit16 = 1 as posit16;
+    println((p + p) as int);
+    let g = genome("10110");
+    println(len(g));
+    println(genome_bit(g, 0));
+    let g2 = mutate(g, 0);
+    println(genome_bit(g2, 0));
+    println(philox(1, 1, 2, 3, 4, 5, 6));
+    energy_limit(5);
+    println(tick());
+    println(energy_left());
+    swap(tick, tick2);
+    println(tick());
+    let s = substrate(1, 0, 0, 0, 0);
+    println(s.0);
+}
+`)
+	want := "-1\n1\n2\n5\n1\n0\n1580244677\n1\n4\n2\n1\n"
+	if out != want {
+		t.Fatalf("got %q want %q", out, want)
+	}
+}
+
+func TestSwapCannotWiden(t *testing.T) {
+	_, _, err := compile.Front(`
+fn a() -> int @swap { return 1; }
+fn b() -> int @swap @energy(4) { return 2; }
+fn main() { swap(a, b); }
+`)
+	if err == nil || !strings.Contains(err.Error(), "widen") {
+		t.Fatal(err)
+	}
+}
+
+func TestPEHeader(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "add.exe")
+	src := filepath.Join(dir, "add.ftl")
+	body := "fn main() -> int { return 2 + 3 * 4; }\n"
+	if err := os.WriteFile(src, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "run", "./cmd/ftl", "build", "--backend=pe", "-o", bin, src)
+	cmd.Dir = filepath.Join("..", "..")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b[:2]) != "MZ" || string(b[0x80:0x84]) != "PE\x00\x00" {
+		t.Fatalf("not a PE: %q %q", b[:2], b[0x80:0x84])
+	}
+	if !strings.Contains(string(b), "ExitProcess") || !strings.Contains(string(b), "kernel32.dll") {
+		t.Fatal("missing kernel32 import")
+	}
+}
+
+func TestUnicodeOps(t *testing.T) {
+	out := buildAndRun(t, `
+fn main() {
+    let λ: int = 2;
+    if λ ≤ 3 {
+        println(λ × 3);
+    }
+}
+`)
+	if out != "6\n" {
+		t.Fatalf("got %q", out)
+	}
+}
+
+func TestDotI8(t *testing.T) {
+	out := buildAndRun(t, `
+fn main() {
+    var a: [i8] = make([i8], 3);
+    var b: [i8] = make([i8], 3);
+    a[0] = 1;
+    a[1] = 2;
+    a[2] = 3;
+    b[0] = 4;
+    b[1] = 5;
+    b[2] = 6;
+    println(dot_i8(a, b));
+    println(dot_i8_threads(a, b, 2));
+}
+`)
+	if out != "32\n32\n" {
+		t.Fatalf("got %q", out)
+	}
+}
+
 func TestRegionAndCap(t *testing.T) {
 	out := buildAndRun(t, `
 fn main() {
@@ -298,6 +429,64 @@ func TestCheckpoint(t *testing.T) {
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
 		t.Fatalf("destination appeared: %v", err)
+	}
+}
+
+func TestVerbHeaderMatchesCore(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "include", "ftl_substrate.h"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	want := []string{
+		"TRANSLATE", "ROTATE", "SCALE", "SHEAR", "REFLECT", "TWIST", "BEND", "FOLD",
+		"INVERT", "GLUE", "PROJECT4", "GROW", "CUT", "SPLIT", "MERGE", "PHASE",
+		"DRIVE", "DAMP", "OSC", "NOISE", "DELAY", "FEEDBACK", "THRESH", "SMOOTH",
+		"SHARPEN", "QUANT", "SENSE", "ATTRACT", "REPEL", "ADHERE", "ENCLOSE", "EXCHANGE",
+		"EMIT", "ABSORB", "ALIGN", "COUPLE", "COLOR", "BLEND", "COPY", "SELECT",
+		"RANK", "ACCUM", "SCRAMBLE", "COMPRESS", "DECAY", "ADAPT", "SYMMETRIZE", "CA",
+	}
+	pos := 0
+	for i, name := range want {
+		needle := "FTL_VERB_" + name
+		j := strings.Index(text[pos:], needle)
+		if j < 0 {
+			t.Fatalf("missing %s", needle)
+		}
+		pos += j + len(needle)
+		if i == 0 && !strings.Contains(text, "FTL_VERB_TRANSLATE = 0") {
+			t.Fatal("TRANSLATE is not verb 0")
+		}
+	}
+	if !strings.Contains(text, "FTL_VERB_COUNT") {
+		t.Fatal("no count")
+	}
+	if strings.Contains(text, "FTL_VERB_NOP") || strings.Contains(text, "FTL_VERB_TURN") {
+		t.Fatal("header still has the stand-in verb names")
+	}
+}
+
+func TestLifeExamples(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ file, want string }{
+		{"trit_forager.ftl", "2\n"},
+		{"genome_mutate.ftl", "14\n"},
+	}
+	for _, c := range cases {
+		b, err := os.ReadFile(filepath.Join(root, "examples", c.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := buildAndRun(t, string(b)); out != c.want {
+			t.Fatalf("%s got %q want %q", c.file, out, c.want)
+		}
 	}
 }
 

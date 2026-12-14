@@ -72,13 +72,6 @@ type Pools struct {
 	cSum, cIn                              float64 // Kahan-Neumaier compensation
 }
 
-func (p *Pools) slots() *[11]float64 {
-	return (*[11]float64)(&[11]float64{
-		p.Patch, p.Gut, p.Blood, p.Stores, p.ATP, p.Tissue,
-		p.Kinetic, p.Elastic, p.Detritus, p.HeatPhys, p.DissNum,
-	})
-}
-
 // Sum is the compensated total of the 11 standing pools.
 func (p *Pools) Sum() float64 {
 	s := [11]float64{

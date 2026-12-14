@@ -79,6 +79,9 @@ type FuncDecl struct {
 	Result     TypeExpr // nil means void
 	Body       *Block   // nil for extern
 	Extern     bool
+	HasEnergy  bool
+	Energy     int64
+	Swap       bool
 }
 
 type Param struct {

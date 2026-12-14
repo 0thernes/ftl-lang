@@ -42,6 +42,44 @@ func Compile(f *ast.File, info *check.Info) ([]byte, error) {
 	return elfImage(p.b), nil
 }
 
+// CompilePE writes a Windows x86-64 PE that runs the same integer subset.
+// The process exit status is main's return value. println, files, and the
+// Levenshtein harness stay on the C backend (MinGW on Windows).
+func CompilePE(f *ast.File, info *check.Info) ([]byte, error) {
+	if err := supported(f); err != nil {
+		return nil, err
+	}
+	p := newBuf()
+	c := &comp{f: f, info: info, p: p, slot: map[string]int{}, dataLab: map[string]int{}, win: true}
+	c.emitGlobals()
+	c.emitStart()
+	c.emitRuntime()
+	for _, fn := range f.Funcs {
+		if fn.Body == nil || fn.Extern || len(fn.TypeParams) > 0 {
+			continue
+		}
+		if err := c.emitFunc(fn); err != nil {
+			return nil, err
+		}
+	}
+	imp, iatOff, idtOff := kernel32Exit(0) // RVAs filled after we know the offset
+	impAt := len(p.b) + len(c.data)
+	imp, iatOff, idtOff = kernel32Exit(0x1000 + impAt)
+	c.dataLab["iat_ExitProcess"] = len(c.data) + iatOff
+	c.data = append(c.data, imp...)
+	dataAt := len(p.b)
+	p.b = append(p.b, c.data...)
+	for name, off := range c.dataLab {
+		p.labels[name] = dataAt + off
+	}
+	const imageBase = 0x140000000
+	if err := p.patch(imageBase + 0x1000); err != nil {
+		return nil, err
+	}
+	entry := p.labels["_start"]
+	return peImage(p.b, entry, 0x1000+impAt+idtOff), nil
+}
+
 type comp struct {
 	f        *ast.File
 	info     *check.Info
@@ -55,6 +93,7 @@ type comp struct {
 	lab      int
 	data     []byte
 	dataLab  map[string]int
+	win      bool
 }
 
 func (c *comp) fresh() string {
@@ -103,6 +142,22 @@ func (c *comp) emitGlobals() {
 
 func (c *comp) emitStart() {
 	c.p.label("_start")
+	if c.win {
+		// Windows entry: align the stack, call main with the System V
+		// convention used by the rest of this image, then ExitProcess.
+		c.p.u8(0x48)
+		c.p.u8(0x83)
+		c.p.u8(0xec)
+		c.p.u8(0x28)
+		c.p.call("fn_main")
+		c.p.u8(0x48)
+		c.p.u8(0x89)
+		c.p.u8(0xc1) // mov rcx, rax
+		c.p.u8(0xff)
+		c.p.u8(0x15)
+		c.p.rel32("iat_ExitProcess")
+		return
+	}
 	// Linux entry: [rsp] = argc, [rsp+8] = argv[0].
 	c.p.movRaxAtRsp()
 	c.p.leaRdxRsp8()

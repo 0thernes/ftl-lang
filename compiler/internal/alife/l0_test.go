@@ -69,11 +69,14 @@ func TestGearsAndArenaAndQ(t *testing.T) {
 	}
 	a := NewArena(8)
 	a.MarkWarmup()
-	for i := 0; i < 10000; i++ {
-		a.Tick(i, float64(i))
+	allocs := testing.AllocsPerRun(10000, func() {
+		a.Tick(1, 1)
+	})
+	if allocs != 0 {
+		t.Fatalf("allocs per tick %v", allocs)
 	}
 	if a.Allocs() != 0 {
-		t.Fatalf("allocs %d", a.Allocs())
+		t.Fatalf("manual counter %d", a.Allocs())
 	}
 	if _, _, err := Qubits(32); err == nil {
 		t.Fatal("Q=32 accepted")

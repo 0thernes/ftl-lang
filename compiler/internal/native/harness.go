@@ -222,24 +222,3 @@ func (p *buf) movByteAtR10Rax(v byte) { // mov byte [r10+rax], imm
 	p.u8(0x02)
 	p.u8(v)
 }
-
-func (c *comp) emitSplitLines() {
-	c.p.label("rt_split_lines")
-	c.fail("ftl: native split_lines is not implemented\n")
-	c.p.xorRR(rax, rax)
-	c.p.xorRR(rdx, rdx)
-	c.p.ret()
-}
-
-func (c *comp) emitParseInt() {
-	c.p.label("rt_parse_int")
-	c.fail("ftl: native parse_int is not implemented\n")
-	c.p.xorRR(rax, rax)
-	c.p.ret()
-}
-
-func (c *comp) emitReport() {
-	c.p.label("rt_report")
-	c.fail("ftl: native report is not implemented\n")
-	c.p.ret()
-}

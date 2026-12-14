@@ -1,10 +1,9 @@
 # Roadmap
 
-Not implemented. Do not treat these as features of the compiler you have.
+Each bullet says what is still missing. A sentence that describes current behavior is there so the gap is specific.
 
 - **Optional JIT.** The integer subset now has one: `ftl run --backend=jit` maps the uop x86 image and calls it. It is not a tracing JIT of the C backend, and it is not the Levenshtein path. See docs/BOTTOM.md.
 - **FPGA / HLS backend.** Emit Verilog or a bitstream. Not started. `ftl` does not claim a hardware synthesis flow.
 - **Capturing closures, trait bounds, and a module system beyond textual understanding.** Methods, non-capturing function values, and monomorphized functions are in. Traits and closures that close over locals are not.
-- **Native backend completion.** The Linux x86-64 ELF writer runs Fibonacci and the loops kernel. It does not yet run the full Levenshtein harness (`args`, file IO, and the full DP still fault or are unsupported). macOS Mach-O and Windows PE are not emitted. The C backend remains the default because it is faster on Fibonacci and on Levenshtein.
+- **Native ELF** runs the Levenshtein harness (`split_lines`, `parse_int`, `report`) and exits with `main`'s value. One call was about 411 ms on the measurement VM, against about 42 ms for the C backend, so the C backend stays the default. `--backend=pe` writes a Windows PE for an integer `main` and calls `ExitProcess`. That PE image still contains the Linux syscall runtime, so it is not a Windows harness. The Windows path that runs files is the C backend with MinGW. macOS Mach-O is not emitted. AVX-512 is optional (`dot_i8_isa`); `dot_i8` stays on AVX2.
 - **Windows and macOS CI** is the build-and-hello path. The language scoreboard is measured on the Linux machine in the README, not in CI.
-- **Native ELF** runs integer programs and exits with `main`'s value. `split_lines`, `parse_int`, and `report` abort with a message. Regions, capabilities, and checkpoints are the C backend. macOS Mach-O is not emitted.

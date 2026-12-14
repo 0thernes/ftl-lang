@@ -31,6 +31,10 @@ const (
 	kindStr
 	kindRaw
 	kindVec4
+	kindTrit
+	kindPosit
+	kindQ16
+	kindGenome
 	kindVoid
 	kindUntyped
 	kindUntypedFloat
@@ -70,6 +74,14 @@ func (b Basic) String() string {
 		return "rawptr"
 	case kindVec4:
 		return "vec4i32"
+	case kindTrit:
+		return "trit"
+	case kindPosit:
+		return "posit16"
+	case kindQ16:
+		return "q16"
+	case kindGenome:
+		return "genome"
 	case kindVoid:
 		return "void"
 	case kindUntyped:
@@ -117,6 +129,10 @@ var (
 	tStr     = Basic{kindStr}
 	tRaw     = Basic{kindRaw}
 	tVec4    = Basic{kindVec4}
+	tTrit    = Basic{kindTrit}
+	tPosit   = Basic{kindPosit}
+	tQ16     = Basic{kindQ16}
+	tGenome  = Basic{kindGenome}
 	tVoid    = Basic{kindVoid}
 	tUntyped = Basic{kindUntyped}
 	tUFloat  = Basic{kindUntypedFloat}
@@ -152,6 +168,14 @@ func namedBasic(name string) (Basic, bool) {
 		return tRaw, true
 	case "vec4i32":
 		return tVec4, true
+	case "trit":
+		return tTrit, true
+	case "posit16":
+		return tPosit, true
+	case "q16":
+		return tQ16, true
+	case "genome":
+		return tGenome, true
 	default:
 		return Basic{}, false
 	}
@@ -930,9 +954,54 @@ func (c *checker) expr(e ast.Expr) Typed {
 	return Typed{}
 }
 
+func isTrit(t Type) bool {
+	b, ok := t.(Basic)
+	return ok && b.K == kindTrit
+}
+func isPosit(t Type) bool {
+	b, ok := t.(Basic)
+	return ok && b.K == kindPosit
+}
+func isQ16(t Type) bool {
+	b, ok := t.(Basic)
+	return ok && b.K == kindQ16
+}
+func isGenome(t Type) bool {
+	b, ok := t.(Basic)
+	return ok && b.K == kindGenome
+}
+func isNumericLike(t Type) bool {
+	return isNumeric(t) || isTrit(t) || isPosit(t) || isQ16(t) || isUntyped(t) || isUntypedFloat(t)
+}
+
 func (c *checker) binary(e *ast.Binary) Typed {
 	l := c.expr(e.L)
 	r := c.expr(e.R)
+	if isTrit(l.T) || isTrit(r.T) || isPosit(l.T) || isPosit(r.T) || isQ16(l.T) || isQ16(r.T) {
+		lt, rt, ok := c.unifyPair(l, r)
+		if !ok {
+			c.err(e.P, fmt.Sprintf("%s does not apply to %s and %s", e.Op, l.T, r.T))
+		}
+		switch e.Op {
+		case "+", "-", "*":
+			c.note(e.L, lt, l.Const)
+			c.note(e.R, rt, r.Const)
+			return c.put(e, lt, nil)
+		case "/":
+			if isTrit(lt) {
+				c.err(e.P, "/ does not apply to trit")
+			}
+			c.note(e.L, lt, l.Const)
+			c.note(e.R, rt, r.Const)
+			return c.put(e, lt, nil)
+		case "==", "!=", "<", "<=", ">", ">=":
+			c.note(e.L, lt, l.Const)
+			c.note(e.R, rt, r.Const)
+			return c.put(e, tBool, nil)
+		default:
+			c.err(e.P, fmt.Sprintf("%s does not apply to %s", e.Op, lt))
+		}
+	}
 	if l.T.String() == "vec4i32" && r.T.String() == "vec4i32" {
 		switch e.Op {
 		case "+", "-", "*", "&", "|", "^":
@@ -1057,8 +1126,8 @@ func (c *checker) builtin(e *ast.Call) Typed {
 			c.err(e.P, "len expects 1 argument")
 		}
 		t := c.expr(e.Args[0])
-		if !isStr(t.T) && !isSlice(t.T) {
-			c.err(e.Args[0].At(), "len expects a string or an array")
+		if !isStr(t.T) && !isSlice(t.T) && !isGenome(t.T) {
+			c.err(e.Args[0].At(), "len expects a string, an array, or a genome")
 		}
 		return c.put(e, tInt, nil)
 	case "clock_ns", "args":
@@ -1090,7 +1159,7 @@ func (c *checker) builtin(e *ast.Call) Typed {
 			c.note(e.Args[0], tInt, t.Const)
 			t.T = tInt
 		}
-		if !isNumeric(t.T) && !isBool(t.T) && !isStr(t.T) {
+		if !isNumeric(t.T) && !isBool(t.T) && !isStr(t.T) && !isTrit(t.T) && !isPosit(t.T) && !isQ16(t.T) && !isGenome(t.T) {
 			c.err(e.Args[0].At(), e.Func+" cannot print this type")
 		}
 		return c.put(e, tVoid, nil)
@@ -1146,6 +1215,112 @@ func (c *checker) builtin(e *ast.Call) Typed {
 		}
 		c.wantArgs(e, tStr, tStr)
 		return c.put(e, tVoid, nil)
+	case "dot_i8":
+		c.wantI8Pair(e)
+		return c.put(e, tInt, nil)
+	case "dot_i8_isa":
+		if len(e.Args) != 3 {
+			c.err(e.P, "dot_i8_isa expects two [i8] arrays and an isa id")
+		}
+		c.wantI8Pair(e)
+		isa := c.expr(e.Args[2])
+		if _, ok := c.adaptOK(isa, tInt); !ok {
+			c.err(e.Args[2].At(), "isa id must be int")
+		}
+		return c.put(e, tInt, nil)
+	case "dot_i8_threads":
+		if len(e.Args) != 3 {
+			c.err(e.P, "dot_i8_threads expects two [i8] arrays and a thread count")
+		}
+		c.wantI8Pair(e)
+		threads := c.expr(e.Args[2])
+		if _, ok := c.adaptOK(threads, tInt); !ok {
+			c.err(e.Args[2].At(), "thread count must be int")
+		}
+		return c.put(e, tInt, nil)
+	case "cpu_count":
+		if len(e.Args) != 0 {
+			c.err(e.P, "cpu_count expects no arguments")
+		}
+		return c.put(e, tInt, nil)
+	case "genome":
+		c.wantArgs(e, tStr)
+		return c.put(e, tGenome, nil)
+	case "mutate":
+		if len(e.Args) != 2 {
+			c.err(e.P, "mutate expects a genome and a bit index")
+		}
+		g := c.expr(e.Args[0])
+		if !isGenome(g.T) {
+			c.err(e.Args[0].At(), "mutate expects a genome")
+		}
+		ix := c.expr(e.Args[1])
+		if _, ok := c.adaptOK(ix, tInt); !ok {
+			c.err(e.Args[1].At(), "bit index must be int")
+		}
+		return c.put(e, tGenome, nil)
+	case "crossover":
+		if len(e.Args) != 3 {
+			c.err(e.P, "crossover expects two genomes and a point")
+		}
+		if !isGenome(c.expr(e.Args[0]).T) || !isGenome(c.expr(e.Args[1]).T) {
+			c.err(e.P, "crossover expects genomes")
+		}
+		pt := c.expr(e.Args[2])
+		if _, ok := c.adaptOK(pt, tInt); !ok {
+			c.err(e.Args[2].At(), "crossover point must be int")
+		}
+		return c.put(e, tGenome, nil)
+	case "genome_bit":
+		if len(e.Args) != 2 {
+			c.err(e.P, "genome_bit expects a genome and an index")
+		}
+		if !isGenome(c.expr(e.Args[0]).T) {
+			c.err(e.Args[0].At(), "genome_bit expects a genome")
+		}
+		bi := c.expr(e.Args[1])
+		if _, ok := c.adaptOK(bi, tInt); !ok {
+			c.err(e.Args[1].At(), "bit index must be int")
+		}
+		return c.put(e, tInt, nil)
+	case "philox":
+		if len(e.Args) != 7 {
+			c.err(e.P, "philox expects seed, domain, entity, organ, tick, purpose, idx")
+		}
+		for _, a := range e.Args {
+			got := c.expr(a)
+			if _, ok := c.adaptOK(got, tInt); !ok {
+				c.err(a.At(), "philox arguments must be int")
+			}
+		}
+		return c.put(e, tInt, nil)
+	case "entropy":
+		if len(e.Args) != 0 {
+			c.err(e.P, "entropy expects no arguments")
+		}
+		return c.put(e, tInt, nil)
+	case "energy_limit":
+		c.wantArgs(e, tInt)
+		return c.put(e, tVoid, nil)
+	case "energy_left":
+		if len(e.Args) != 0 {
+			c.err(e.P, "energy_left expects no arguments")
+		}
+		return c.put(e, tInt, nil)
+	case "swap":
+		c.checkSwap(e)
+		return c.put(e, tVoid, nil)
+	case "substrate":
+		if len(e.Args) != 5 {
+			c.err(e.P, "substrate expects a verb and four ints")
+		}
+		for _, a := range e.Args {
+			got := c.expr(a)
+			if _, ok := c.adaptOK(got, tInt); !ok {
+				c.err(a.At(), "substrate arguments must be int")
+			}
+		}
+		return c.put(e, Tuple{Elems: []Type{tInt, tInt}}, nil)
 	case "fail":
 		c.wantArgs(e, tStr)
 		return c.put(e, tVoid, nil)
@@ -1259,6 +1434,24 @@ func (c *checker) builtin(e *ast.Call) Typed {
 	}
 }
 
+func (c *checker) wantI8Pair(e *ast.Call) {
+	if len(e.Args) < 2 {
+		c.err(e.P, "expected two [i8] arrays")
+	}
+	for i := 0; i < 2; i++ {
+		t := c.expr(e.Args[i])
+		sl, ok := t.T.(Slice)
+		if !ok || !isI8(sl.Elem) {
+			c.err(e.Args[i].At(), "expected [i8]")
+		}
+	}
+}
+
+func isI8(t Type) bool {
+	b, ok := t.(Basic)
+	return ok && b.K == kindI8
+}
+
 func (c *checker) wantArgs(e *ast.Call, types ...Type) {
 	if len(e.Args) != len(types) {
 		c.err(e.P, fmt.Sprintf("%s expects %d arguments", e.Func, len(types)))
@@ -1294,6 +1487,15 @@ func (c *checker) adapt(p ast.Pos, got Typed, want Type) Type {
 }
 
 func (c *checker) adaptOK(got Typed, want Type) (Type, bool) {
+	if isUntyped(got.T) && isTrit(want) {
+		if got.Const != nil && (*got.Const < -1 || *got.Const > 1) {
+			return nil, false
+		}
+		return want, true
+	}
+	if isUntypedFloat(got.T) && (isPosit(want) || isQ16(want)) {
+		return want, true
+	}
 	if isUntyped(got.T) {
 		if isIntegral(want) {
 			if got.Const != nil && !fits(*got.Const, want) {
@@ -1448,6 +1650,12 @@ func canCast(from, to Type) bool {
 	if isIntegral(from) && isFloat(to) {
 		return true
 	}
+	if isTrit(from) || isPosit(from) || isQ16(from) || isTrit(to) || isPosit(to) || isQ16(to) {
+		if isGenome(from) || isGenome(to) {
+			return false
+		}
+		return isNumericLike(from) && isNumericLike(to) || isUntyped(from) || isUntypedFloat(from)
+	}
 	if (isIntegral(from) || isRaw(from)) && (isIntegral(to) || isRaw(to)) {
 		return true
 	}
@@ -1468,6 +1676,10 @@ var builtins = map[string]bool{
 	"region_left": true, "region_fit": true,
 	"cap_open": true, "cap_narrow": true, "cap_spend": true, "cap_left": true, "cap_ceiling": true,
 	"checkpoint": true,
+	"dot_i8":     true, "dot_i8_threads": true, "dot_i8_isa": true, "cpu_count": true,
+	"genome": true, "mutate": true, "crossover": true, "genome_bit": true,
+	"philox": true, "entropy": true, "energy_limit": true, "energy_left": true,
+	"swap": true, "substrate": true,
 }
 
 func (c *checker) checkMatch(s *ast.MatchStmt) {
