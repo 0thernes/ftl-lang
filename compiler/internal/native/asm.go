@@ -23,6 +23,8 @@ const (
 	r11 = 11
 	r12 = 12
 	r13 = 13
+	r14 = 14
+	r15 = 15
 )
 
 type reloc struct {

@@ -35,7 +35,7 @@ A measurement written in `docs/SPEED.md` is evidence. It is not a test. A claim 
 
 ## Counts
 
-Before this gap-close commit the file had **12 done-verified**, **168 partial**, **3,283 missing** (3,463 rows). After the rows updated below: **18 done-verified**, **165 partial**, **3,280 missing**. The creature checks, operators, and cube cells are still almost all of the missing rows. `FTL_MASTER_PACKAGE`, `REQUIREMENTS.csv`, and `BRIEF_GAPS.md` were checked again and are still not in the notes directory.
+The first pass on this file, before the package existed, ended at **18 done-verified**, **165 partial**, **3,280 missing** (3,463 rows in that older list). The package rescore is a different list of 3,475 rows and is in `docs/AUDIT_REQUIREMENTS.md`: **3 done-verified**, **102 partial**, **1,719 missing**, **1,651 not-this-repo**. Claims are in `docs/AUDIT_CLAIMS.md`. Gap ids are in `docs/AUDIT_GAPS.md`. The native ELF figure in the row below is the later 290.052 ms window.
 
 ## Language features
 
@@ -44,7 +44,7 @@ Before this gap-close commit the file had **12 done-verified**, **168 partial**,
 | L-LEX-HELLO | Hello-world compiles and prints | done-verified | `TestHello` |
 | L-FIB | Integer recursion, fib(10)=55 | done-verified | `TestFib`; parity `fib.ftl` |
 | L-LEV-C | Wagner-Fischer Levenshtein, checksum 554324, C backend, at or under 0.948 ns/cell | partial | `docs/SPEED.md`: one window, 42.399 ms, 0.944 ns/cell, 944 ps/cell, checksum 554324, 29 runs. Not a CI ceiling test. Hot function not rewritten. |
-| L-LEV-NATIVE | Same harness on the Linux ELF, including split_lines, parse_int, report | done-verified | `TestNativeLevenshteinChecksum` requires field 6 = 554324. After inlining `min3`, folding `+` of a constant, 4-byte `i32` lanes, and pinning two loop indexes in r12/r13, one 800 ms window on this VM was mean 296.093 ms (3 runs, checksum 554324), 6.591 ns/cell, 6591 ps/cell. The earlier one-call figure was about 411 ms. gcc on the same program is about 42.4 ms. The remaining gap is stack traffic for every array base. |
+| L-LEV-NATIVE | Same harness on the Linux ELF, including split_lines, parse_int, report | done-verified | `TestNativeLevenshteinChecksum` requires field 6 = 554324. Latest 800 ms window: mean 290.052 ms, 3 runs, 6.457 ns/cell, 6457 ps/cell. Slice-base pinning was reverted after checksum 103578. gcc is about 42.4 ms. |
 | L-SCORE-CRZ | Head-to-head with C, Rust, Zig on this machine | partial | `docs/SPEED.md` this window: C 70.687 ms (1.574 ns/cell), Rust 63.214 ms (1.408 ns/cell). Zig is in the README scoreboard from an earlier run, not re-measured in this window. |
 | L-BLOOD | Reproducible head-to-head against Blood | missing | Blood's repo has no compiler. Chart number 304.9 ms is another machine. No Blood source was copied. License of that repo is MIT; nothing was taken. |
 | L-PS | Report every benchmark in ns and ps, and separate threads from one thread | partial | `docs/SPEED.md` does this for the Levenshtein cell and the int8 dot. Picoseconds there are amortized throughput. One dependent op is not claimed to beat one clock (about 417 ps on this 2400 MHz VM). |

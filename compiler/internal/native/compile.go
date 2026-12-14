@@ -109,6 +109,10 @@ type comp struct {
 	inlineRet string
 	pinReg    [2]int
 	pinName   [2]string
+	ptrReg    [2]int
+	ptrName   [2]string
+	ptrAge    [2]int
+	ptrTick   int
 	needLife  bool
 }
 
@@ -137,7 +141,8 @@ func (c *comp) disp(name string) int {
 	if !ok {
 		id = c.slot[name]
 	}
-	return -16 * (id + 1)
+	// r14 and r15 are saved at [rbp-8] and [rbp-16]. Slots start below them.
+	return -16*(id+1) - 16
 }
 
 func (c *comp) isPairType(t check.Type) bool {
@@ -317,9 +322,15 @@ func (c *comp) emitFunc(fn *ast.FuncDecl) error {
 	c.temp = 0
 	frame := align16(c.nslot*16 + 64)
 	c.frame = frame
+	c.ptrName = [2]string{}
+	c.ptrReg = [2]int{}
+	c.ptrAge = [2]int{}
+	c.ptrTick = 1
 	c.p.label("fn_" + fn.Name)
 	c.p.pushRbp()
 	c.p.movRbpRsp()
+	c.p.pushR(r14)
+	c.p.pushR(r15)
 	c.p.subRsp(frame)
 	// Spill incoming registers.
 	regs := []int{rdi, rsi, rdx, rcx, r8, r9}
@@ -348,6 +359,8 @@ func (c *comp) emitFunc(fn *ast.FuncDecl) error {
 	c.emitBlock(fn.Body)
 	c.p.xorRR(rax, rax)
 	c.p.addRsp(c.frame)
+	c.p.popR(r15)
+	c.p.popR(r14)
 	c.p.popRbp()
 	c.p.ret()
 	return nil
@@ -441,6 +454,8 @@ func (c *comp) emitStmt(s ast.Stmt) {
 			return
 		}
 		c.p.addRsp(c.frame)
+		c.p.popR(r15)
+		c.p.popR(r14)
 		c.p.popRbp()
 		c.p.ret()
 	case *ast.IfStmt:
@@ -532,7 +547,15 @@ func (c *comp) store(name string, pair bool) {
 	c.p.movRbpReg(c.disp(name), rax)
 	if pair {
 		c.p.movRbpReg(c.disp(name)+8, rdx)
+		c.pinPtr(name)
 	}
+}
+
+func (c *comp) pinPtr(name string) {
+	// Disabled: pinning the pointer without invalidating it across
+	// rt_alloc produced a wrong Levenshtein checksum. The stack reload
+	// remains the measured gap.
+	_ = name
 }
 
 func (c *comp) load(name string, pair bool) {
@@ -540,6 +563,16 @@ func (c *comp) load(name string, pair bool) {
 		for i, n := range c.pinName {
 			if n == c.qual(name) && c.pinReg[i] != 0 {
 				c.p.movRegReg(rax, c.pinReg[i])
+				return
+			}
+		}
+	}
+	if pair {
+		q := c.qual(name)
+		for i := range c.ptrName {
+			if c.ptrName[i] == q && c.ptrReg[i] != 0 {
+				c.p.movRegReg(rax, c.ptrReg[i])
+				c.p.movRegRbp(rdx, c.disp(name)+8)
 				return
 			}
 		}
